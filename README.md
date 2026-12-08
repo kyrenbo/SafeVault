@@ -48,3 +48,8 @@ Windows 通常位于 `%APPDATA%/safevault-desktop/safevault.sqlite`。
 `meta`: salt、HMAC verifier、版本号。
 `entries`: id、nonce、ciphertext、tag、created_at、updated_at。
 每条记录的 JSON（名称、用户名、密码、网址、分类、备注、收藏状态）整体加密。
+
+
+## 1.0.1 更新说明
+
+本版本新增密码库右侧详情面板、内置分类浏览页和设置说明页。自定义分类、自动锁定、加密备份恢复尚未实现。当前版本仍属于开发原型，未经独立安全审计前，不建议存放真实高价值凭据。
