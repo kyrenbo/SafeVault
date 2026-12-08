@@ -1,0 +1,65 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const {
+  BACKUP_FORMAT, BACKUP_VERSION, BACKUP_KDF,
+  decodeBase64Exact, validateBackupPayload, validateBackupEnvelope
+} = require('../electron/backup-format.cjs');
+
+const iso = '2026-12-08T10:00:00.000Z';
+function entry(overrides = {}) {
+  return { id:'entry-1', title:'Example', username:'user', password:'secret', url:'https://example.com', category:'网站', notes:'', favorite:false, createdAt:iso, updatedAt:iso, ...overrides };
+}
+function envelope(overrides = {}) {
+  return {
+    format:BACKUP_FORMAT, version:BACKUP_VERSION, kdf:{...BACKUP_KDF},
+    salt:crypto.randomBytes(16).toString('base64'),
+    nonce:crypto.randomBytes(12).toString('base64'),
+    tag:crypto.randomBytes(16).toString('base64'),
+    ciphertext:Buffer.from('ciphertext').toString('base64'),
+    ...overrides
+  };
+}
+
+test('accepts a well-formed backup payload', () => {
+  assert.equal(validateBackupPayload({format:BACKUP_FORMAT,version:1,exportedAt:iso,entries:[entry()]}).length, 1);
+});
+
+test('rejects duplicate IDs', () => {
+  assert.throws(() => validateBackupPayload({format:BACKUP_FORMAT,version:1,exportedAt:iso,entries:[entry(),entry()]}), /重复/);
+});
+
+test('rejects invalid or oversized record fields', () => {
+  assert.throws(() => validateBackupPayload({format:BACKUP_FORMAT,version:1,exportedAt:iso,entries:[entry({title:'x'.repeat(121)})]}), /字段无效/);
+  assert.throws(() => validateBackupPayload({format:BACKUP_FORMAT,version:1,exportedAt:'not-a-date',entries:[]}), /格式/);
+});
+
+test('rejects unsupported backup KDF parameters', () => {
+  const e = envelope({kdf:{...BACKUP_KDF,memoryCost:1}});
+  assert.throws(() => validateBackupEnvelope(e), /加密参数/);
+});
+
+test('rejects malformed and non-canonical base64', () => {
+  assert.throws(() => decodeBase64Exact('!!!!', 1), /编码无效/);
+  assert.throws(() => decodeBase64Exact('AB==', 1), /长度或编码无效/);
+});
+
+test('validates salt, nonce, tag lengths and ciphertext encoding', () => {
+  assert.throws(() => validateBackupEnvelope(envelope({salt:Buffer.alloc(15).toString('base64')})), /长度或编码无效/);
+  assert.throws(() => validateBackupEnvelope(envelope({ciphertext:'not base64!'})), /密文无效/);
+  assert.equal(validateBackupEnvelope(envelope()).ciphertext.length, 10);
+});
+
+
+test('AES-256-GCM authentication rejects a modified ciphertext', () => {
+  const key = crypto.randomBytes(32), nonce = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, nonce);
+  cipher.setAAD(Buffer.from(BACKUP_FORMAT + ':1'));
+  const encrypted = Buffer.concat([cipher.update('test payload'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  encrypted[0] ^= 1;
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, nonce);
+  decipher.setAAD(Buffer.from(BACKUP_FORMAT + ':1'));
+  decipher.setAuthTag(tag);
+  assert.throws(() => { decipher.update(encrypted); decipher.final(); });
+});

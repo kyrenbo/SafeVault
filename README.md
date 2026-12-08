@@ -60,3 +60,12 @@ Windows 通常位于 `%APPDATA%/safevault-desktop/safevault.sqlite`。
 
 ### 1.0.3 自动锁定与剪贴板保护
 连续 5 分钟无键盘或鼠标操作时，主进程自动锁定保险箱；系统进入休眠时也会锁定。复制到系统剪贴板的内容在 30 秒后尝试清理，仅当剪贴板仍保留 SafeVault 最近复制的内容时才清理。锁定时也会清理该内容。自动锁定时长暂不可配置。
+
+### 1.0.4 备份校验与安全回归
+备份解析现在独立为 `electron/backup-format.cjs`，对格式版本、KDF 参数、Base64 规范编码、salt/nonce/tag 长度、密文大小、记录 ID、字段长度和时间字段进行校验。导出端限制明文备份大小，避免生成超过导入上限的文件。解密临时 Buffer 和备份派生密钥会在完成后尝试清零。
+
+运行自动化格式与认证加密回归测试：
+```bash
+npm test
+```
+这些测试不代替 Electron/SQLite/Argon2 端到端测试或 Windows 实机测试。
