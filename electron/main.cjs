@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, clipboard, dialog } = require("electron");
+const { app, BrowserWindow, ipcMain, clipboard, dialog, powerMonitor } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
@@ -6,6 +6,9 @@ const argon2 = require("argon2");
 const Database = require("better-sqlite3");
 
 let win, db, vaultKey = null;
+const AUTO_LOCK_MS = 5 * 60 * 1000;
+const CLIPBOARD_CLEAR_MS = 30 * 1000;
+let lastActivityAt = Date.now(), idleTimer = null, clipboardTimer = null, lastCopiedText = null;
 const DB_PATH = () => path.join(app.getPath("userData"), "safevault.sqlite");
 const b64 = b => Buffer.from(b).toString("base64");
 const from64 = s => Buffer.from(s, "base64");
@@ -45,6 +48,7 @@ async function createVault(masterPassword) {
     type: argon2.argon2id, salt, hashLength:32, raw:true,
     timeCost:3, memoryCost:65536, parallelism:1
   });
+  recordActivity();
   const verifier = crypto.createHmac("sha256", vaultKey).update("SafeVault vault verifier v1").digest("hex");
   const tx = db.transaction(() => {
     db.prepare("INSERT INTO meta(key,value) VALUES('salt',?)").run(b64(salt));
@@ -65,9 +69,39 @@ async function unlockVault(masterPassword) {
   const verifier = crypto.createHmac("sha256", candidate).update("SafeVault vault verifier v1").digest("hex");
   if (!crypto.timingSafeEqual(Buffer.from(verifier), Buffer.from(verifierRow.value))) throw new Error("主密码不正确。");
   vaultKey = candidate;
+  recordActivity();
   return { ok:true };
 }
-function lockVault() { vaultKey = null; clipboard.clear(); return {ok:true}; }
+function clearClipboardIfOwned() {
+  if (clipboardTimer) clearTimeout(clipboardTimer);
+  clipboardTimer = null;
+  if (lastCopiedText !== null && clipboard.readText() === lastCopiedText) clipboard.clear();
+  lastCopiedText = null;
+}
+function lockVault(reason = "manual") {
+  vaultKey = null;
+  clearClipboardIfOwned();
+  if (win && !win.isDestroyed()) win.webContents.send("vault:locked", { reason });
+  return {ok:true};
+}
+function recordActivity() { lastActivityAt = Date.now(); }
+function startIdleMonitor() {
+  if (idleTimer) clearInterval(idleTimer);
+  idleTimer = setInterval(() => {
+    if (vaultKey && Date.now() - lastActivityAt >= AUTO_LOCK_MS) lockVault("idle");
+  }, 1000);
+}
+function copyToClipboard(value) {
+  const text = String(value);
+  clearClipboardIfOwned();
+  clipboard.writeText(text);
+  lastCopiedText = text;
+  clipboardTimer = setTimeout(() => {
+    if (lastCopiedText === text && clipboard.readText() === text) clipboard.clear();
+    lastCopiedText = null; clipboardTimer = null;
+  }, CLIPBOARD_CLEAR_MS);
+  return {ok:true};
+}
 function listEntries() {
   requireUnlocked();
   return db.prepare("SELECT * FROM entries ORDER BY updated_at DESC").all().map(row => ({ id:row.id, ...decryptObject(row.id,row), createdAt:row.created_at, updatedAt:row.updated_at }));
@@ -163,18 +197,21 @@ function createWindow() {
 }
 app.whenReady().then(() => {
   initDb();
+  ipcMain.on("activity:ping", () => recordActivity());
   ipcMain.handle("vault:status", () => ({ exists:!!db.prepare("SELECT value FROM meta WHERE key='salt'").get(), unlocked:!!vaultKey }));
   ipcMain.handle("vault:create", (_,p) => createVault(p));
   ipcMain.handle("vault:unlock", (_,p) => unlockVault(p));
-  ipcMain.handle("vault:lock", () => lockVault());
+  ipcMain.handle("vault:lock", () => lockVault("manual"));
   ipcMain.handle("entries:list", () => listEntries());
   ipcMain.handle("entries:save", (_,v) => saveEntry(v));
   ipcMain.handle("entries:delete", (_,id) => deleteEntry(id));
   ipcMain.handle("password:generate", (_,o) => generatePassword(o));
   ipcMain.handle("backup:export", (_,p) => exportEncryptedBackup(p));
   ipcMain.handle("backup:import", (_,p) => importEncryptedBackup(p));
-  ipcMain.handle("clipboard:copy", (_,s) => { clipboard.writeText(String(s)); return {ok:true}; });
+  ipcMain.handle("clipboard:copy", (_,s) => copyToClipboard(s));
   createWindow();
+  startIdleMonitor();
+  powerMonitor.on("suspend", () => { if (vaultKey) lockVault("suspend"); });
 });
-app.on("before-quit", () => { vaultKey = null; if(db) db.close(); });
+app.on("before-quit", () => { vaultKey = null; clearClipboardIfOwned(); if (idleTimer) clearInterval(idleTimer); if(db) db.close(); });
 app.on("window-all-closed", () => { if(process.platform!=="darwin") app.quit(); });

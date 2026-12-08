@@ -1,6 +1,8 @@
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("safeVault", {
   status: () => ipcRenderer.invoke("vault:status"),
+  activity: () => ipcRenderer.send("activity:ping"),
+  onLocked: callback => { const listener = (_, info) => callback(info); ipcRenderer.on("vault:locked", listener); return () => ipcRenderer.removeListener("vault:locked", listener); },
   create: p => ipcRenderer.invoke("vault:create", p),
   unlock: p => ipcRenderer.invoke("vault:unlock", p),
   lock: () => ipcRenderer.invoke("vault:lock"),

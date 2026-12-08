@@ -3,6 +3,8 @@ declare global {
   interface Window {
     safeVault: {
       status:()=>Promise<{exists:boolean;unlocked:boolean}>;
+      activity:()=>void;
+      onLocked:(callback:(info:{reason:string})=>void)=>()=>void;
       create:(p:string)=>Promise<any>; unlock:(p:string)=>Promise<any>; lock:()=>Promise<any>;
       list:()=>Promise<Entry[]>; save:(v:Partial<Entry>)=>Promise<any>; remove:(id:string)=>Promise<any>;
       generate:(o:{length:number;symbols:boolean})=>Promise<string>; copy:(s:string)=>Promise<any>;

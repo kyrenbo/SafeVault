@@ -16,6 +16,21 @@ function App(){
  const [generatorLength,setGeneratorLength]=useState(20); const [generatorSymbols,setGeneratorSymbols]=useState(true); const [generated,setGenerated]=useState("");
  async function refresh(){const s=await window.safeVault.status();setStatus(s);if(s.unlocked)setEntries(await window.safeVault.list());}
  useEffect(()=>{refresh().catch(e=>setError(e.message));},[]);
+ useEffect(()=>{
+  const ping=()=>window.safeVault.activity();
+  window.addEventListener("pointerdown",ping,{passive:true});
+  window.addEventListener("keydown",ping);
+  window.addEventListener("wheel",ping,{passive:true});
+  window.addEventListener("touchstart",ping,{passive:true});
+  const unsubscribe=window.safeVault.onLocked(async info=>{
+   setEntries([]);setSelectedId(null);setShowForm(false);setEditing(null);setGenerated("");
+   const s=await window.safeVault.status();setStatus(s);
+   setTab("vault");
+   setToast(info.reason==="idle"?"因长时间无操作，保险箱已自动锁定":info.reason==="suspend"?"设备休眠，保险箱已自动锁定":"保险箱已锁定");
+   setTimeout(()=>setToast(""),3000);
+  });
+  return ()=>{window.removeEventListener("pointerdown",ping);window.removeEventListener("keydown",ping);window.removeEventListener("wheel",ping);window.removeEventListener("touchstart",ping);unsubscribe();};
+ },[]);
  async function submitAuth(e:React.FormEvent){e.preventDefault();setError("");setBusy(true);try{if(status?.exists)await window.safeVault.unlock(master);else{if(master!==confirm)throw new Error("两次输入的主密码不一致。");await window.safeVault.create(master);}setMaster("");setConfirm("");await refresh();}catch(e:any){setError(e.message||"操作失败");}finally{setBusy(false);}}
  async function lock(){await window.safeVault.lock();setEntries([]);await refresh();setTab("vault");}
  function notify(s:string){setToast(s);setTimeout(()=>setToast(""),2200);}
@@ -50,7 +65,7 @@ function App(){
     {tab==="categories"&&<><div className="page-heading"><div><div className="eyebrow">ORGANIZE YOUR VAULT</div><h1>分类管理</h1><p>按用途浏览密码记录，点击分类即可查看对应项目。</p></div></div><div className="category-manage-grid">{categoryCounts.map(({name,count})=>{const I=iconFor(name);return <button className="category-card" key={name} onClick={()=>{setCategory(name);setTab("vault");setSelectedId(null)}}><span className="entry-logo"><I size={20}/></span><span><b>{name}</b><small>{count} 条记录</small></span><ChevronRight size={17}/></button>})}</div><div className="notice"><ShieldCheck size={19}/><div><b>分类说明</b><p>当前版本提供内置分类。自定义分类和标签将在后续版本加入；此页面不会修改或移动你的密码数据。</p></div></div></>}
     {tab==="settings"&&<><div className="page-heading"><div><div className="eyebrow">PREFERENCES & SECURITY</div><h1>设置</h1><p>查看 SafeVault 当前运行方式与本地安全信息。</p></div></div><div className="settings-list"><section><div className="settings-icon"><LockKeyhole/></div><div><b>本地保险箱</b><p>密码记录保存在本机 SQLite 数据库中，记录内容使用 AES-256-GCM 加密。</p></div><span className="setting-state">已启用</span></section><section><div className="settings-icon"><KeyRound/></div><div><b>主密码派生</b><p>使用 Argon2id 从主密码派生保险箱密钥。主密码不会被保存。</p></div><span className="setting-state">已启用</span></section><section><div className="settings-icon"><ShieldCheck/></div><div><b>网络与同步</b><p>当前版本不提供账号系统、云端存储或云同步，核心密码管理功能可离线使用。</p></div><span className="setting-state">纯本地</span></section><section><div className="settings-icon"><Activity/></div><div><b>自动锁定</b><p>自动锁定策略尚未在此版本开放。离开设备时请使用左侧“锁定保险箱”。</p></div><span className="setting-state pending">后续版本</span></section></div>
      <div className="backup-card"><h2>加密备份与恢复</h2><p>备份使用独立口令通过 Argon2id 派生密钥，并以 AES-256-GCM 加密。备份口令不会保存，请务必妥善保管。</p><label>备份口令（至少 12 个字符）<input type="password" value={backupPassword} onChange={e=>setBackupPassword(e.target.value)} placeholder="设置独立的备份口令" minLength={12}/></label><button className="primary" disabled={backupBusy||backupPassword.length<12} onClick={exportBackup}>导出加密备份</button><div className="backup-divider"/><label>恢复口令<input type="password" value={restorePassword} onChange={e=>setRestorePassword(e.target.value)} placeholder="输入创建备份时使用的口令"/></label><button className="secondary" disabled={backupBusy||restorePassword.length<12} onClick={importBackup}>选择备份文件并恢复</button>{error&&<div className="error">{error}</div>}<small>恢复会替换当前密码库中的全部记录；恢复前请先备份当前数据。备份文件可迁移到其他设备，恢复后的记录使用当前保险箱主密码重新加密。</small></div>
-     <div className="notice"><ShieldAlert size={19}/><div><b>安全提醒</b><p>请妥善保管主密码。忘记主密码时，当前版本没有密码找回或万能解锁机制；请在后续备份功能完成后定期创建并验证加密备份。</p></div></div></>}
+     <div className="notice"><ShieldAlert size={19}/><div><b>安全提醒</b><p>请妥善保管主密码。忘记主密码时，当前版本没有密码找回或万能解锁机制；请定期创建加密备份，并妥善保管备份口令。复制的内容会在 30 秒后尝试自动清理。</p></div></div></>}
     {tab==="security"&&<><div className="page-heading"><div><div className="eyebrow">SECURITY OVERVIEW</div><h1>安全检查</h1><p>快速了解密码库中需要关注的项目。</p></div></div><div className="security-grid"><div className="security-card"><div className="stat-icon green"><ShieldCheck/></div><h2>{weak+duplicates===0?"状态良好":"需要关注"}</h2><p>根据本地记录进行基础检查。</p></div><div className="security-card"><div className="stat-icon orange"><ShieldAlert/></div><h2>{weak} 条</h2><p>密码长度少于 12 位</p></div><div className="security-card"><div className="stat-icon purple"><RefreshCw/></div><h2>{duplicates} 条</h2><p>重复密码记录（按记录数统计）</p></div></div><div className="notice"><ShieldAlert size={19}/><div><b>检查范围说明</b><p>当前 Demo 仅检查密码长度和重复情况，不会连接外部泄露数据库，也不代表密码绝对安全。请为重要账户启用多因素认证。</p></div></div></>}
    </div>
   </main>
