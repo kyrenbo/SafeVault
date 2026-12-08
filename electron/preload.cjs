@@ -8,5 +8,7 @@ contextBridge.exposeInMainWorld("safeVault", {
   save: v => ipcRenderer.invoke("entries:save", v),
   remove: id => ipcRenderer.invoke("entries:delete", id),
   generate: o => ipcRenderer.invoke("password:generate", o),
-  copy: s => ipcRenderer.invoke("clipboard:copy", s)
+  copy: s => ipcRenderer.invoke("clipboard:copy", s),
+  exportBackup: p => ipcRenderer.invoke("backup:export", p),
+  importBackup: p => ipcRenderer.invoke("backup:import", p)
 });
