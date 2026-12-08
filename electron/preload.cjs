@@ -1,0 +1,12 @@
+const { contextBridge, ipcRenderer } = require("electron");
+contextBridge.exposeInMainWorld("safeVault", {
+  status: () => ipcRenderer.invoke("vault:status"),
+  create: p => ipcRenderer.invoke("vault:create", p),
+  unlock: p => ipcRenderer.invoke("vault:unlock", p),
+  lock: () => ipcRenderer.invoke("vault:lock"),
+  list: () => ipcRenderer.invoke("entries:list"),
+  save: v => ipcRenderer.invoke("entries:save", v),
+  remove: id => ipcRenderer.invoke("entries:delete", id),
+  generate: o => ipcRenderer.invoke("password:generate", o),
+  copy: s => ipcRenderer.invoke("clipboard:copy", s)
+});

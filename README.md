@@ -1,0 +1,50 @@
+# SafeVault Desktop（Windows 优先）
+
+一个本地优先的密码保险箱 Demo，采用 Electron + React + SQLite。
+
+## 功能
+- 首次启动创建保险箱；后续使用主密码解锁
+- Argon2id 派生 256-bit 主密钥
+- AES-256-GCM 加密每条密码记录，随机 96-bit nonce，记录 ID 作为 AAD
+- SQLite 仅保存密文、nonce、认证标签和时间戳
+- 添加、编辑、删除、收藏、搜索、分类
+- 本机随机密码生成器
+- 本地基础安全检查（短密码、重复密码）
+- 锁定时清除进程内密钥引用及剪贴板
+
+## 环境
+- Node.js 20 LTS 或更新的 LTS
+- Windows 10/11（macOS/Linux 也可尝试）
+
+## 运行
+```bash
+npm install
+npm run dev
+```
+
+## 构建前端
+```bash
+npm run build
+npm start
+```
+
+## 数据位置
+数据库存放于 Electron `app.getPath("userData")/safevault.sqlite`。
+Windows 通常位于 `%APPDATA%/safevault-desktop/safevault.sqlite`。
+
+## 重要安全说明
+这是可运行的学习/原型项目，不应未经独立安全审计就存放真实的高价值凭据。
+- 主密码不会被保存；主密码丢失意味着数据不可恢复。
+- 当前实现使用 Argon2id（timeCost=3, memoryCost=64 MiB, parallelism=1）。正式发布前应在目标硬件上做参数校准，并增加限速/延迟策略。
+- Node/Electron 进程内解密的密码会短暂存在内存；JavaScript 字符串无法可靠擦除。锁定会释放密钥引用，但不能保证物理内存清零。
+- 当前剪贴板复制后不会自动计时清除；锁定时会清空剪贴板。正式版应实现可取消的短时剪贴板清理，并避免覆盖用户后来复制的内容。
+- 未实现安全导出、云同步、浏览器自动填充、MFA/TOTP、泄露库查询或自动更新。
+- 应使用可信来源安装依赖，锁定 lockfile，审计 Electron/Node 依赖，并签名发布包。
+- Electron 窗口启用 contextIsolation、sandbox、nodeIntegration=false，并使用窄接口 preload bridge。
+- 内容安全策略在 `index.html` 中；开发服务器规则仅用于本地开发。
+- 不要把数据库文件、主密码或解密密钥提交到版本控制。
+
+## 当前数据模型
+`meta`: salt、HMAC verifier、版本号。
+`entries`: id、nonce、ciphertext、tag、created_at、updated_at。
+每条记录的 JSON（名称、用户名、密码、网址、分类、备注、收藏状态）整体加密。
