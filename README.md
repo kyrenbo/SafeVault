@@ -74,3 +74,6 @@ npm test
 
 ### 1.0.5 数据库启动安全检查
 `electron/db-safety.cjs` 在启动时校验数据库完整性与表结构，空文件、损坏文件、缺表或缺字段时安全停止并提示，不再静默重建。备份恢复改为事务内原子替换（删除、插入、完整性检查），任一步失败自动回滚。`npm test` 以 `ELECTRON_RUN_AS_NODE=1 electron --test` 运行，与 Electron 共用原生模块 ABI，并包含真实 SQLite 集成测试。
+
+### 1.0.6 端到端测试与字体可读性
+新增 `npm run test:e2e`：在真实 Electron 中以隔离数据目录跑 18 项断言（创建、锁定、错误口令、解锁、记录管理、密码显隐、锁定清空、加密落盘、字体 token）。界面建立 typography tokens 并全局放大一档。5 分钟自动锁定、休眠锁定与剪贴板清理仍需人工实测。

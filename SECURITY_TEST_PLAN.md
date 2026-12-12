@@ -1,11 +1,13 @@
-# SafeVault 1.0.5 安全回归测试清单
+# SafeVault 1.0.6 安全回归测试清单
 
 ## 自动化测试
-运行 `npm test`（内部为 `ELECTRON_RUN_AS_NODE=1 electron --test`，与 Electron 共用同一原生模块 ABI）。当前测试覆盖：
-- 备份数据结构、重复 ID、字段长度、KDF 参数、Base64 规范编码、nonce/tag/salt 长度及 AES-GCM 密文篡改检测。
-- 真实 SQLite 集成：新库初始化、空文件/非 SQLite 损坏文件安全停止、缺表/缺字段拒绝、备份恢复原子替换、插入失败回滚、事务内完整性检查失败回滚。
+- `npm test`（内部为 `ELECTRON_RUN_AS_NODE=1 electron --test`，与 Electron 共用同一原生模块 ABI）。当前测试覆盖：
+  - 备份数据结构、重复 ID、字段长度、KDF 参数、Base64 规范编码、nonce/tag/salt 长度及 AES-GCM 密文篡改检测。
+  - 真实 SQLite 集成：新库初始化、空文件/非 SQLite 损坏文件安全停止、缺表/缺字段拒绝、备份恢复原子替换、插入失败回滚、事务内完整性检查失败回滚。
+- `npm run test:e2e`（Node 22+）：真实 Electron 端到端 18 项断言，含数据库文件不含明文密码的落盘检查、错误口令拒绝、锁定后敏感状态清空。
 
 ## Windows 实机测试（仍需执行）
+> 说明：错误口令、创建/解锁/锁定、记录管理、锁定后状态清空已由 `npm run test:e2e` 自动化覆盖；以下为自动化未覆盖项。
 ### 自动锁定
 1. 解锁保险箱，完全不操作超过 5 分钟。
 2. 预期：应用返回主密码解锁页，记录列表与选中详情清空。
