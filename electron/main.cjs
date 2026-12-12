@@ -10,7 +10,9 @@ let win, db, vaultKey = null;
 const AUTO_LOCK_MS = 5 * 60 * 1000;
 const CLIPBOARD_CLEAR_MS = 30 * 1000;
 let lastActivityAt = Date.now(), idleTimer = null, clipboardTimer = null, lastCopiedText = null;
+// 隔离数据目录：自动化/实机验证可用 SAFEVAULT_DATA_DIR 指向临时目录，避免触碰真实密码库。
 const DB_PATH = () => path.join(app.getPath("userData"), "safevault.sqlite");
+if (process.env.SAFEVAULT_DATA_DIR) app.setPath("userData", process.env.SAFEVAULT_DATA_DIR);
 const b64 = b => Buffer.from(b).toString("base64");
 const from64 = s => Buffer.from(s, "base64");
 

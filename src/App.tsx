@@ -23,7 +23,7 @@ function App(){
   window.addEventListener("wheel",ping,{passive:true});
   window.addEventListener("touchstart",ping,{passive:true});
   const unsubscribe=window.safeVault.onLocked(async info=>{
-   setEntries([]);setSelectedId(null);setShowForm(false);setEditing(null);setGenerated("");
+   setEntries([]);setSelectedId(null);setShowForm(false);setEditing(null);setGenerated("");setShowPassword(false);
    const s=await window.safeVault.status();setStatus(s);
    setTab("vault");
    setToast(info.reason==="idle"?"因长时间无操作，保险箱已自动锁定":info.reason==="suspend"?"设备休眠，保险箱已自动锁定":"保险箱已锁定");
@@ -59,7 +59,37 @@ function App(){
      <div className="toolbar"><div className="search"><Search size={17}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="搜索名称、用户名或网址…"/></div><button className="icon-button" title="刷新" onClick={()=>refresh()}><RefreshCw size={17}/></button></div>
      <div className="category-row">{categories.map(c=><button key={c} className={`chip ${category===c?"selected":""}`} onClick={()=>setCategory(c)}>{c}</button>)}</div>
      <div className="section-head"><h2>所有项目</h2><span>{filtered.length} 条记录</span></div>
-     <div className={`vault-layout ${selectedEntry?"has-detail":""}`}><div className="entry-list">{filtered.length===0?<div className="empty"><div className="empty-icon"><LockKeyhole/></div><b>{entries.length===0?"你的密码库还是空的":"没有找到匹配的记录"}</b><p>{entries.length===0?"添加第一条账号密码，开始使用 SafeVault。":"试试其他关键词或分类。"}</p>{entries.length===0&&<button className="primary" onClick={()=>setShowForm(true)}><Plus size={16}/>添加第一条密码</button>}</div>:filtered.map(item=>{const I=iconFor(item.category);return <div className={`entry-row ${selectedId===item.id?"chosen":""}`} key={item.id} onClick={()=>setSelectedId(item.id)} role="button" tabIndex={0} onKeyDown={e=>{if(e.key==="Enter"||e.key===" ")setSelectedId(item.id)}}><div className="entry-logo"><I size={20}/></div><div className="entry-info"><b>{item.title}</b><span>{item.username||item.url||"未填写账号"}</span></div><span className="category-tag">{item.category}</span><div className="entry-actions"><button title="复制密码" onClick={()=>copy(item.password)}><Copy size={16}/></button><button title="编辑" onClick={()=>{setEditing(item);setShowForm(true)}}><Edit3 size={16}/></button><button title="删除" onClick={()=>remove(item.id)}><Trash2 size={16}/></button></div><button className={`favorite ${item.favorite?"on":""}`} title="收藏" onClick={()=>save({...item,favorite:!item.favorite})}><Star size={17} fill={item.favorite?"currentColor":"none"}/></button></div>})}</div>{selectedEntry&&<aside className="detail-panel"><div className="detail-head"><div><small>账号详情</small><h2>{selectedEntry.title}</h2></div><button className="icon-button" title="关闭详情" onClick={()=>setSelectedId(null)}><X size={17}/></button></div><div className="detail-logo"><ShieldCheck size={25}/></div><div className="detail-field"><small>用户名 / 邮箱</small><b>{selectedEntry.username||"未填写"}</b>{selectedEntry.username&&<button onClick={()=>copy(selectedEntry.username)}><Copy size={14}/></button>}</div><div className="detail-field"><small>密码</small><b className="secret">••••••••••••</b><button onClick={()=>copy(selectedEntry.password)}><Copy size={14}/></button></div><div className="detail-field"><small>网址</small><b>{selectedEntry.url||"未填写"}</b></div><div className="detail-field"><small>分类</small><b>{selectedEntry.category}</b></div><div className="detail-notes"><small>备注</small><p>{selectedEntry.notes||"暂无备注"}</p></div><div className="detail-actions"><button className="secondary" onClick={()=>{setEditing(selectedEntry);setShowForm(true)}}><Edit3 size={15}/>编辑</button><button className="secondary danger" onClick={()=>remove(selectedEntry.id)}><Trash2 size={15}/>删除</button></div><div className="detail-date">最近更新：{new Date(selectedEntry.updatedAt).toLocaleString()}</div></aside>}</div>
+     <div className={`vault-layout ${selectedEntry?"has-detail":""}`}>
+      <div className="entry-list">
+       {filtered.length===0
+        ?<div className="empty"><div className="empty-icon"><LockKeyhole/></div><b>{entries.length===0?"你的密码库还是空的":"没有找到匹配的记录"}</b><p>{entries.length===0?"添加第一条账号密码，开始使用 SafeVault。":"试试其他关键词或分类。"}</p>{entries.length===0&&<button className="primary" onClick={()=>setShowForm(true)}><Plus size={16}/>添加第一条密码</button>}</div>
+        :filtered.map(item=>{const I=iconFor(item.category);return(
+        <div className={`entry-row ${selectedId===item.id?"chosen":""}`} key={item.id}>
+         <button type="button" className="entry-main" onClick={()=>{setSelectedId(item.id);setShowPassword(false);}}>
+          <span className="entry-logo"><I size={20}/></span>
+          <span className="entry-info"><b>{item.title}</b><span>{item.username||item.url||"未填写账号"}</span></span>
+          <span className="category-tag">{item.category}</span>
+         </button>
+         <div className="entry-actions">
+          <button type="button" title="复制密码" onClick={()=>copy(item.password)}><Copy size={16}/></button>
+          <button type="button" title="编辑" onClick={()=>{setEditing(item);setShowForm(true)}}><Edit3 size={16}/></button>
+          <button type="button" title="删除" onClick={()=>remove(item.id)}><Trash2 size={16}/></button>
+         </div>
+         <button type="button" className={`favorite ${item.favorite?"on":""}`} title={item.favorite?"取消收藏":"加入收藏"} onClick={()=>save({...item,favorite:!item.favorite})}><Star size={17} fill={item.favorite?"currentColor":"none"}/></button>
+        </div>)})}
+      </div>
+      {selectedEntry&&<aside className="detail-panel">
+       <div className="detail-head"><div><small>账号详情</small><h2>{selectedEntry.title}</h2></div><button className="icon-button" title="关闭详情" onClick={()=>setSelectedId(null)}><X size={17}/></button></div>
+       <div className="detail-logo"><ShieldCheck size={25}/></div>
+       <div className="detail-field"><small>用户名 / 邮箱</small><b>{selectedEntry.username||"未填写"}</b>{selectedEntry.username&&<button title="复制用户名" onClick={()=>copy(selectedEntry.username)}><Copy size={14}/></button>}</div>
+       <div className="detail-field"><small>密码</small><b className="secret">{showPassword?selectedEntry.password:"••••••••••••"}</b><button type="button" title={showPassword?"隐藏密码":"显示密码"} onClick={()=>setShowPassword(!showPassword)}>{showPassword?<EyeOff size={14}/>:<Eye size={14}/>}</button><button type="button" title="复制密码" onClick={()=>copy(selectedEntry.password)}><Copy size={14}/></button></div>
+       <div className="detail-field"><small>网址</small><b>{selectedEntry.url||"未填写"}</b></div>
+       <div className="detail-field"><small>分类</small><b>{selectedEntry.category}</b></div>
+       <div className="detail-notes"><small>备注</small><p>{selectedEntry.notes||"暂无备注"}</p></div>
+       <div className="detail-actions"><button className="secondary" onClick={()=>{setEditing(selectedEntry);setShowForm(true)}}><Edit3 size={15}/>编辑</button><button className="secondary danger" onClick={()=>remove(selectedEntry.id)}><Trash2 size={15}/>删除</button></div>
+       <div className="detail-date">最近更新：{new Date(selectedEntry.updatedAt).toLocaleString()}</div>
+      </aside>}
+     </div>
     </>}
     {tab==="generator"&&<><div className="page-heading"><div><div className="eyebrow">STRONG PASSWORDS</div><h1>密码生成器</h1><p>生成难以猜测的随机密码，避免重复使用。</p></div></div><div className="generator-card"><div className="generator-title"><div className="stat-icon purple"><KeyRound/></div><div><h2>生成安全密码</h2><p>密码仅在本机生成，不会发送到网络。</p></div></div><div className="generated-box"><code>{generated||"点击下方按钮生成密码"}</code><button className="icon-button" disabled={!generated} onClick={()=>copy(generated)}><Copy size={18}/></button></div><div className="range-label"><label>密码长度</label><b>{generatorLength} 位</b></div><input className="range" type="range" min="12" max="64" value={generatorLength} onChange={e=>setGeneratorLength(+e.target.value)}/><label className="check-option"><input type="checkbox" checked={generatorSymbols} onChange={e=>setGeneratorSymbols(e.target.checked)}/>包含特殊字符</label><button className="primary wide" onClick={async()=>setGenerated(await window.safeVault.generate({length:generatorLength,symbols:generatorSymbols}))}><RefreshCw size={17}/>生成新密码</button><div className="tip"><ShieldCheck size={17}/> 建议为每个网站使用不同的随机密码。</div></div></>}
     {tab==="categories"&&<><div className="page-heading"><div><div className="eyebrow">ORGANIZE YOUR VAULT</div><h1>分类管理</h1><p>按用途浏览密码记录，点击分类即可查看对应项目。</p></div></div><div className="category-manage-grid">{categoryCounts.map(({name,count})=>{const I=iconFor(name);return <button className="category-card" key={name} onClick={()=>{setCategory(name);setTab("vault");setSelectedId(null)}}><span className="entry-logo"><I size={20}/></span><span><b>{name}</b><small>{count} 条记录</small></span><ChevronRight size={17}/></button>})}</div><div className="notice"><ShieldCheck size={19}/><div><b>分类说明</b><p>当前版本提供内置分类。自定义分类和标签将在后续版本加入；此页面不会修改或移动你的密码数据。</p></div></div></>}
