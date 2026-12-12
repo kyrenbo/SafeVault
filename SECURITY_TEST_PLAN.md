@@ -1,7 +1,9 @@
-# SafeVault 1.0.4 安全回归测试清单
+# SafeVault 1.0.5 安全回归测试清单
 
 ## 自动化测试
-运行 `npm test`。当前测试覆盖备份数据结构、重复 ID、字段长度、KDF 参数、Base64 规范编码、nonce/tag/salt 长度及 AES-GCM 密文篡改检测。
+运行 `npm test`（内部为 `ELECTRON_RUN_AS_NODE=1 electron --test`，与 Electron 共用同一原生模块 ABI）。当前测试覆盖：
+- 备份数据结构、重复 ID、字段长度、KDF 参数、Base64 规范编码、nonce/tag/salt 长度及 AES-GCM 密文篡改检测。
+- 真实 SQLite 集成：新库初始化、空文件/非 SQLite 损坏文件安全停止、缺表/缺字段拒绝、备份恢复原子替换、插入失败回滚、事务内完整性检查失败回滚。
 
 ## Windows 实机测试（仍需执行）
 ### 自动锁定
@@ -24,7 +26,7 @@
 5. 使用接近大小上限的数据验证导出文件仍可被导入。
 
 ## 安全边界
-- `npm test` 是格式与原语级自动化测试，不等同于 Electron IPC、SQLite 和 Argon2 的端到端集成测试。
+- `npm test` 已包含真实 better-sqlite3 集成测试，但仍不等同于 Electron IPC、Argon2 派生与窗口流程的端到端测试。
 - 当前环境未安装完整项目依赖时，不能声称 Vite/TypeScript 构建通过。
 - 清空密钥引用和临时 Buffer 是尽力降低内存暴露，不能保证 JS 运行时或操作系统中所有副本都被物理擦除。
 - 未经 Windows 实机回归与独立安全审计前，不应将本项目视为经过安全验证的正式密码管理器。

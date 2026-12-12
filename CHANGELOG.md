@@ -1,5 +1,12 @@
 # 更新日志
 
+## 1.0.5
+- 新增 `electron/db-safety.cjs`：应用启动时对已存在的数据库执行 `PRAGMA integrity_check` 与表结构校验；文件为空、损坏、缺表或缺字段时安全停止并明确提示，不再用 `CREATE TABLE IF NOT EXISTS` 静默重建空库。
+- 备份恢复改用 `atomicReplaceEntries` 原子替换：删除旧记录、插入新记录与事务内完整性检查任一步失败都会回滚，原有记录逐条保持不变。
+- `npm test` 改为 `ELECTRON_RUN_AS_NODE=1 electron --test` 运行，测试与 Electron 共用同一原生模块 ABI；新增 8 个真实 SQLite 集成测试（空文件、非 SQLite 损坏文件、缺表/缺字段、正常替换、插入失败回滚、完整性检查失败回滚等）。
+- 补齐 `@types/react` 与 `@types/react-dom`，`npx tsc --noEmit` 在本机通过。
+- 已知差异：docs/ 规划文档所述 1.0.5 基线还包含“全局字体放大一档”的界面调整，因对应源码包缺失未包含在本仓库，将随后续版本补齐。
+
 ## 1.0.4
 - 将备份文件格式验证拆分为独立模块，增加严格 Base64、字段长度、KDF 参数、记录 ID、日期和密文大小校验。
 - 解密后的临时明文 Buffer 在成功或失败路径均尝试清零；派生备份密钥在完成后清零。

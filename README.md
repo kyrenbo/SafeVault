@@ -12,6 +12,8 @@
 - 本地基础安全检查（短密码、重复密码）
 - 5 分钟无操作自动锁定；系统休眠时自动锁定
 - 剪贴板复制后 30 秒尝试清理，且不会清除已被其他内容替换的剪贴板
+- 启动时检查数据库完整性与结构，异常时安全停止，不静默重建或覆盖数据库
+- 备份恢复为事务性原子替换，任一步失败自动回滚
 
 ## 环境
 - Node.js 20 LTS 或更新的 LTS
@@ -69,3 +71,6 @@ Windows 通常位于 `%APPDATA%/safevault-desktop/safevault.sqlite`。
 npm test
 ```
 这些测试不代替 Electron/SQLite/Argon2 端到端测试或 Windows 实机测试。
+
+### 1.0.5 数据库启动安全检查
+`electron/db-safety.cjs` 在启动时校验数据库完整性与表结构，空文件、损坏文件、缺表或缺字段时安全停止并提示，不再静默重建。备份恢复改为事务内原子替换（删除、插入、完整性检查），任一步失败自动回滚。`npm test` 以 `ELECTRON_RUN_AS_NODE=1 electron --test` 运行，与 Electron 共用原生模块 ABI，并包含真实 SQLite 集成测试。

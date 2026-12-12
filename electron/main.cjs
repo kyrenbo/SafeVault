@@ -3,7 +3,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
 const argon2 = require("argon2");
-const Database = require("better-sqlite3");
+const { openDatabase, atomicReplaceEntries } = require("./db-safety.cjs");
 const { BACKUP_FORMAT, BACKUP_KDF, MAX_BACKUP_BYTES, MAX_BACKUP_PLAINTEXT_BYTES, validateBackupPayload, validateBackupEnvelope } = require("./backup-format.cjs");
 
 let win, db, vaultKey = null;
@@ -14,17 +14,9 @@ const DB_PATH = () => path.join(app.getPath("userData"), "safevault.sqlite");
 const b64 = b => Buffer.from(b).toString("base64");
 const from64 = s => Buffer.from(s, "base64");
 
+// 打开数据库：已存在的文件先做完整性与结构校验，损坏/缺表/空文件时抛错且不覆盖（见 db-safety.cjs）。
 function initDb() {
-  db = new Database(DB_PATH());
-  db.pragma("journal_mode = WAL");
-  db.pragma("foreign_keys = ON");
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS entries (
-      id TEXT PRIMARY KEY, nonce TEXT NOT NULL, ciphertext TEXT NOT NULL,
-      tag TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-    );
-  `);
+  db = openDatabase(DB_PATH());
 }
 function encryptObject(id, obj) {
   const nonce = crypto.randomBytes(12);
@@ -177,7 +169,8 @@ async function importEncryptedBackup(password) {
   } finally { key.fill(0); if(plain)plain.fill(0); }
   requireUnlocked();
   const now=new Date().toISOString();const rows=entries.map(e=>({id:e.id,...encryptObject(e.id,e),created_at:e.createdAt||now,updated_at:e.updatedAt||now}));
-  const tx=db.transaction(()=>{db.prepare("DELETE FROM entries").run();const q=db.prepare("INSERT INTO entries(id,nonce,ciphertext,tag,created_at,updated_at) VALUES(@id,@nonce,@ciphertext,@tag,@created_at,@updated_at)");for(const row of rows)q.run(row);});tx();return {ok:true,count:entries.length};
+  // 原子替换：删除、插入与事务内完整性检查任一步失败都会回滚，原记录保持不变（见 db-safety.cjs）。
+  return {ok:true,count:atomicReplaceEntries(db,rows)};
 }
 
 function createWindow() {
@@ -189,7 +182,15 @@ function createWindow() {
   else win.loadFile(path.join(__dirname,"../dist/index.html"));
 }
 app.whenReady().then(() => {
-  initDb();
+  try {
+    initDb();
+  } catch (error) {
+    dialog.showErrorBox("SafeVault 数据库异常",
+      `${error.message}\n\n为避免覆盖原有数据，SafeVault 不会自动重建或修复数据库。` +
+      `请检查数据库文件，或解锁后使用加密备份恢复。\n数据库通常位于 %APPDATA%\\safevault-desktop\\safevault.sqlite`);
+    app.exit(1);
+    return;
+  }
   ipcMain.on("activity:ping", () => recordActivity());
   ipcMain.handle("vault:status", () => ({ exists:!!db.prepare("SELECT value FROM meta WHERE key='salt'").get(), unlocked:!!vaultKey }));
   ipcMain.handle("vault:create", (_,p) => createVault(p));
