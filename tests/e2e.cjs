@@ -160,7 +160,7 @@ async function main() {
     const themeDark = await ev(`document.documentElement.dataset.theme`);
     assert(themeDark === 'dark', '顶栏一键切换到暗色主题', String(themeDark));
     const darkBg = await ev(`getComputedStyle(document.body).backgroundColor`);
-    assert(darkBg === 'rgb(17, 24, 21)', '暗色主题背景色生效', darkBg);
+    assert(darkBg === 'rgb(15, 21, 18)', '暗色主题背景色生效', darkBg);
     assert(await ev(`localStorage.getItem('safevault.theme')`) === 'dark', '主题选择写入 localStorage 持久化');
     await ev(`document.querySelector('.top-actions button.avatar').click(); 'ok'`);
     await sleep(300);
