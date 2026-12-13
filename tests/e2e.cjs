@@ -84,10 +84,10 @@ async function main() {
         await sleep(250);
       }
     };
-    await ev(`window.__set = (el, v) => { const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); }; 'ok'`);
-
     // --- 1. 创建保险箱 ---
+    // 注意：__set 必须等初始文档加载完成后再注入，否则会被后续导航重置（真实页面加载会换 window）。
     await waitFor(`document.querySelector('.auth-form')`, 20000, 'auth 表单');
+    await ev(`window.__set = (el, v) => { const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); }; 'ok'`);
     const nInputs = await ev(`(() => { const i = document.querySelectorAll('.auth-form input[type=password]'); window.__set(i[0], ${JSON.stringify(MASTER)}); window.__set(i[1], ${JSON.stringify(MASTER)}); return i.length; })()`);
     assert(nInputs === 2, '创建页出现主密码与确认输入框');
     await ev(`document.querySelector('.auth-form button.primary').click(); 'ok'`);
@@ -147,6 +147,41 @@ async function main() {
     assert(revealed === SECRET, '点击后显示明文密码', revealed);
     const eyeToggles = await ev(`!!document.querySelector('.detail-panel .detail-field button[title="隐藏密码"]')`);
     assert(eyeToggles, '显隐按钮状态随密码可见性切换');
+
+    // --- 8. 自定义分类与标签（1.1） ---
+    await ev(`[...document.querySelectorAll('.nav-item')].find(b=>b.textContent.includes('分类管理')).click(); 'ok'`);
+    await sleep(400);
+    await ev(`window.__set(document.querySelector('.category-create input'), '测试分类'); 'ok'`);
+    await ev(`document.querySelector('.category-create button.primary').click(); 'ok'`);
+    await waitFor(`[...document.querySelectorAll('.category-card .category-info b')].some(b=>b.textContent.includes('测试分类'))`, 5000, '新分类卡片出现');
+    assert(await ev(`[...document.querySelectorAll('.category-card')].find(c=>c.textContent.includes('测试分类')).querySelector('.category-builtin') === null`), '新分类是自定义（非内置）');
+    await ev(`[...document.querySelectorAll('.nav-item')].find(b=>b.textContent.includes('密码库')).click(); 'ok'`);
+    await sleep(400);
+    await ev(`document.querySelector('.page-heading button.primary').click(); 'ok'`);
+    await waitFor(`document.querySelector('.entry-form')`, 5000, '添加表单');
+    await ev(`(() => { const f = document.querySelector('.entry-form'); const sel = f.querySelector('select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, '测试分类'); sel.dispatchEvent(new Event('change', { bubbles: true })); window.__set(f.querySelector('input[placeholder="例如：Google"]'), 'E2E 标签记录'); window.__set(f.querySelector('input[placeholder="登录账号"]'), 'tag-user'); window.__set(f.querySelector('.password-input input'), 'TagTest#99x'); const ti = f.querySelector('.tag-editor input'); window.__set(ti, 'e2e'); ti.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return 'ok'; })()`);
+    await ev(`document.querySelector('.entry-form button.primary').click(); 'ok'`);
+    await waitFor(`document.querySelector('.tag-row')`, 8000, '标签筛选行出现');
+    assert(await ev(`[...document.querySelectorAll('.tag-row .tag-chip')].some(b=>b.textContent.includes('e2e'))`), '标签 chip 出现在密码库');
+    await ev(`[...document.querySelectorAll('.tag-row .tag-chip')].find(b=>b.textContent.includes('e2e')).click(); 'ok'`);
+    await sleep(300);
+    const tagFiltered = await ev(`document.querySelector('.section-head span').textContent`);
+    assert(tagFiltered === '1 条记录', '按标签筛选只剩 1 条', tagFiltered);
+    await ev(`document.querySelector('.entry-row > button.entry-main').click(); 'ok'`);
+    await waitFor(`document.querySelector('.detail-panel .detail-tags')`, 5000, '详情面板标签');
+    assert((await ev(`document.querySelector('.detail-panel .detail-tags').textContent`)).includes('e2e'), '详情面板显示标签');
+    await ev(`[...document.querySelectorAll('.tag-row .tag-chip')].find(b=>b.textContent.includes('e2e')).click(); 'ok'`);
+    await sleep(300);
+    await ev(`[...document.querySelectorAll('.nav-item')].find(b=>b.textContent.includes('分类管理')).click(); 'ok'`);
+    await sleep(400);
+    await ev(`[...document.querySelectorAll('.category-card')].find(c=>c.textContent.includes('测试分类')).querySelector('[title="删除分类"]').click(); 'ok'`);
+    await waitFor(`document.querySelector('.modal-backdrop')`, 5000, '删除分类对话框');
+    await ev(`document.querySelector('.modal .modal-actions .secondary.danger').click(); 'ok'`);
+    await sleep(800);
+    await ev(`[...document.querySelectorAll('.nav-item')].find(b=>b.textContent.includes('密码库')).click(); 'ok'`);
+    await sleep(400);
+    const migratedCat = await ev(`[...document.querySelectorAll('.entry-row')].find(r=>r.textContent.includes('E2E 标签记录')).querySelector('.category-tag').textContent`);
+    assert(migratedCat === '其他', '删除分类后记录迁移到「其他」', migratedCat);
 
     // --- 8. typography token 生效（全局字体放大；须在锁定前，认证页无 .page-heading） ---
     const fonts = await ev(`({ h1: getComputedStyle(document.querySelector('.page-heading h1')).fontSize, primary: getComputedStyle(document.querySelector('.page-heading button.primary')).fontSize, rowTitle: getComputedStyle(document.querySelector('.entry-info b')).fontSize })`);

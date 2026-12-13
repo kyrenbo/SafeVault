@@ -34,6 +34,13 @@ test('rejects invalid or oversized record fields', () => {
   assert.throws(() => validateBackupPayload({format:BACKUP_FORMAT,version:1,exportedAt:'not-a-date',entries:[]}), /格式/);
 });
 
+test('accepts well-formed tags and rejects malformed ones', () => {
+  assert.equal(validateBackupPayload({format:BACKUP_FORMAT,version:1,exportedAt:iso,entries:[entry({tags:['工作','重要']})]}).length, 1);
+  assert.throws(() => validateBackupPayload({format:BACKUP_FORMAT,version:1,exportedAt:iso,entries:[entry({tags:'工作'})]}), /标签无效/);
+  assert.throws(() => validateBackupPayload({format:BACKUP_FORMAT,version:1,exportedAt:iso,entries:[entry({tags:['x'.repeat(41)]})]}), /标签无效/);
+  assert.throws(() => validateBackupPayload({format:BACKUP_FORMAT,version:1,exportedAt:iso,entries:[entry({tags:new Array(9).fill('t')})]}), /标签无效/);
+});
+
 test('rejects unsupported backup KDF parameters', () => {
   const e = envelope({kdf:{...BACKUP_KDF,memoryCost:1}});
   assert.throws(() => validateBackupEnvelope(e), /加密参数/);

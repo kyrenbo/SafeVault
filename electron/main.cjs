@@ -4,6 +4,8 @@ const fs = require("node:fs");
 const crypto = require("node:crypto");
 const argon2 = require("argon2");
 const { openDatabase, atomicReplaceEntries } = require("./db-safety.cjs");
+const { encryptObject: encryptWithKey, decryptObject: decryptWithKey } = require("./vault-crypto.cjs");
+const { listCategories, createCategory, renameCategory, deleteCategory } = require("./categories.cjs");
 const { BACKUP_FORMAT, BACKUP_KDF, MAX_BACKUP_BYTES, MAX_BACKUP_PLAINTEXT_BYTES, validateBackupPayload, validateBackupEnvelope } = require("./backup-format.cjs");
 
 let win, db, vaultKey = null;
@@ -20,20 +22,8 @@ const from64 = s => Buffer.from(s, "base64");
 function initDb() {
   db = openDatabase(DB_PATH());
 }
-function encryptObject(id, obj) {
-  const nonce = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", vaultKey, nonce);
-  cipher.setAAD(Buffer.from(id, "utf8"));
-  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(obj), "utf8"), cipher.final()]);
-  return { nonce:b64(nonce), ciphertext:b64(ciphertext), tag:b64(cipher.getAuthTag()) };
-}
-function decryptObject(id, row) {
-  const decipher = crypto.createDecipheriv("aes-256-gcm", vaultKey, from64(row.nonce));
-  decipher.setAAD(Buffer.from(id, "utf8"));
-  decipher.setAuthTag(from64(row.tag));
-  const plain = Buffer.concat([decipher.update(from64(row.ciphertext)), decipher.final()]);
-  return JSON.parse(plain.toString("utf8"));
-}
+function encryptObject(id, obj) { return encryptWithKey(id, obj, vaultKey); }
+function decryptObject(id, row) { return decryptWithKey(id, row, vaultKey); }
 function requireUnlocked() { if (!vaultKey) throw new Error("保险箱已锁定，请先解锁。"); }
 async function createVault(masterPassword) {
   if (db.prepare("SELECT value FROM meta WHERE key='salt'").get()) throw new Error("保险箱已存在。");
@@ -108,7 +98,10 @@ function saveEntry(input) {
   const safe = { title:String(input.title||"").slice(0,120), username:String(input.username||"").slice(0,250),
     password:String(input.password||"").slice(0,2000), url:String(input.url||"").slice(0,1000),
     category:String(input.category||"其他").slice(0,40), notes:String(input.notes||"").slice(0,5000),
-    favorite:!!input.favorite };
+    favorite:!!input.favorite,
+    tags: Array.isArray(input.tags)
+      ? [...new Set(input.tags.map(t => String(t||"").trim()).filter(Boolean))].slice(0, 8).map(t => t.slice(0, 40))
+      : [] };
   if (!safe.title.trim()) throw new Error("请填写名称。");
   if (!safe.password) throw new Error("请填写密码。");
   const old = db.prepare("SELECT created_at FROM entries WHERE id=?").get(id);
@@ -201,6 +194,10 @@ app.whenReady().then(() => {
   ipcMain.handle("entries:list", () => listEntries());
   ipcMain.handle("entries:save", (_,v) => saveEntry(v));
   ipcMain.handle("entries:delete", (_,id) => deleteEntry(id));
+  ipcMain.handle("categories:list", () => { requireUnlocked(); return listCategories(db, vaultKey); });
+  ipcMain.handle("categories:create", (_,name) => { requireUnlocked(); return createCategory(db, vaultKey, name); });
+  ipcMain.handle("categories:rename", (_,oldName,newName) => { requireUnlocked(); return renameCategory(db, vaultKey, oldName, newName); });
+  ipcMain.handle("categories:delete", (_,name,moveTo) => { requireUnlocked(); return deleteCategory(db, vaultKey, name, moveTo); });
   ipcMain.handle("password:generate", (_,o) => generatePassword(o));
   ipcMain.handle("backup:export", (_,p) => exportEncryptedBackup(p));
   ipcMain.handle("backup:import", (_,p) => importEncryptedBackup(p));

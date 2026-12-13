@@ -35,6 +35,11 @@ function validateBackupPayload(payload) {
       if (typeof entry[key] !== "string" || entry[key].length > max) throw new Error("备份记录字段无效：" + key);
     }
     if (!entry.title.trim() || !entry.password || typeof entry.favorite !== "boolean") throw new Error("备份中包含不完整的记录。");
+    if (entry.tags !== undefined) {
+      if (!Array.isArray(entry.tags) || entry.tags.length > 8 || entry.tags.some(t => typeof t !== "string" || !t.trim() || t.length > 40)) {
+        throw new Error("备份记录标签无效。");
+      }
+    }
     if (entry.createdAt !== undefined && !isValidIsoDate(entry.createdAt)) throw new Error("备份记录创建时间无效。");
     if (entry.updatedAt !== undefined && !isValidIsoDate(entry.updatedAt)) throw new Error("备份记录更新时间无效。");
   }

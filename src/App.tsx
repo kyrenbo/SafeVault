@@ -1,7 +1,8 @@
 import React,{useEffect,useMemo,useState} from "react";
 import {ShieldCheck,LockKeyhole,Search,Plus,Globe,Mail,Briefcase,Wallet,KeyRound,Settings,LogOut,Eye,EyeOff,Copy,Edit3,Trash2,Star,MoreHorizontal,ShieldAlert,Check,RefreshCw,X,ChevronRight,LayoutDashboard,FolderLock,Activity,Sun,Moon} from "lucide-react";
 
-const categories=["全部","网站","邮箱","社交","工作","金融","其他"];
+// 解锁前的回退显示；解锁后由 categories:list 提供（首次读取会播种这六项）。
+const FALLBACK_CATEGORIES:Category[]=[{name:"网站",builtin:true},{name:"邮箱",builtin:true},{name:"社交",builtin:true},{name:"工作",builtin:true},{name:"金融",builtin:true},{name:"其他",builtin:true}];
 const iconFor=(c:string)=> c==="邮箱"?Mail:c==="工作"?Briefcase:c==="金融"?Wallet:Globe;
 function App(){
  const [status,setStatus]=useState<{exists:boolean;unlocked:boolean}|null>(null);
@@ -14,9 +15,14 @@ function App(){
  const [showPassword,setShowPassword]=useState(false); const [toast,setToast]=useState("");
  const [theme,setTheme]=useState<"system"|"light"|"dark">(()=>(localStorage.getItem("safevault.theme")||"system") as "system"|"light"|"dark");
  const [resolvedTheme,setResolvedTheme]=useState<"light"|"dark">("light");
+ const [cats,setCats]=useState<Category[]>(FALLBACK_CATEGORIES);
+ const [tagFilter,setTagFilter]=useState<string|null>(null);
+ const [newCatName,setNewCatName]=useState("");
+ const [renamingCat,setRenamingCat]=useState<string|null>(null); const [renameValue,setRenameValue]=useState("");
+ const [deletingCat,setDeletingCat]=useState<Category|null>(null); const [deleteMoveTo,setDeleteMoveTo]=useState("其他");
  const [backupPassword,setBackupPassword]=useState(""); const [restorePassword,setRestorePassword]=useState(""); const [backupBusy,setBackupBusy]=useState(false);
  const [generatorLength,setGeneratorLength]=useState(20); const [generatorSymbols,setGeneratorSymbols]=useState(true); const [generated,setGenerated]=useState("");
- async function refresh(){const s=await window.safeVault.status();setStatus(s);if(s.unlocked)setEntries(await window.safeVault.list());}
+ async function refresh(){const s=await window.safeVault.status();setStatus(s);if(s.unlocked){setEntries(await window.safeVault.list());setCats(await window.safeVault.categories());}}
  useEffect(()=>{refresh().catch(e=>setError(e.message));},[]);
  useEffect(()=>{
   const ping=()=>window.safeVault.activity();
@@ -51,11 +57,18 @@ function App(){
  async function save(v:Partial<Entry>){await window.safeVault.save(v);setShowForm(false);setEditing(null);await refresh();notify("保存成功");}
  async function remove(id:string){if(!confirmDelete())return;await window.safeVault.remove(id);if(selectedId===id)setSelectedId(null);await refresh();notify("已删除");}
  function confirmDelete(){return window.confirm("确定删除这条密码记录？此操作无法撤销。");}
- const filtered=useMemo(()=>entries.filter(x=>(category==="全部"||x.category===category)&&[x.title,x.username,x.url].join(" ").toLowerCase().includes(query.toLowerCase())),[entries,category,query]);
+ async function addCategory(){if(!newCatName.trim())return;setError("");try{const r=await window.safeVault.createCategory(newCatName);setCats(r.categories);setNewCatName("");notify("分类已创建");}catch(e:any){setError(e.message||"创建分类失败");}}
+ async function doRenameCat(){if(!renamingCat||!renameValue.trim())return;setError("");try{const r=await window.safeVault.renameCategory(renamingCat,renameValue);setCats(r.categories);setRenamingCat(null);await refresh();notify(`分类已重命名${r.moved?`，迁移 ${r.moved} 条记录`:""}`);}catch(e:any){setError(e.message||"重命名失败");}}
+ async function doDeleteCat(){if(!deletingCat)return;setError("");try{const r=await window.safeVault.deleteCategory(deletingCat.name,deleteMoveTo);setCats(r.categories);setDeletingCat(null);if(category===deletingCat.name)setCategory("全部");await refresh();notify(`分类已删除${r.moved?`，迁移 ${r.moved} 条记录`:""}`);}catch(e:any){setError(e.message||"删除失败");}}
+ const filtered=useMemo(()=>entries.filter(x=>(category==="全部"||x.category===category)&&(tagFilter===null||(x.tags||[]).includes(tagFilter))&&[x.title,x.username,x.url,(x.tags||[]).join(" ")].join(" ").toLowerCase().includes(query.toLowerCase())),[entries,category,query,tagFilter]);
+ const allTags=useMemo(()=>[...new Set(entries.flatMap(x=>x.tags||[]))].sort(),[entries]);
+ const knownNames=new Set(cats.map(c=>c.name));
+ const orphanCats=[...new Set(entries.map(x=>x.category).filter(c=>!knownNames.has(c)))];
+ const filterCategories=["全部",...cats.map(c=>c.name),...orphanCats];
  const weak=entries.filter(x=>x.password.length<12).length;
  const duplicates=entries.filter((x,i)=>entries.findIndex(y=>y.password===x.password)!==i).length;
  const selectedEntry=entries.find(x=>x.id===selectedId)||null;
- const categoryCounts=categories.slice(1).map(name=>({name,count:entries.filter(x=>x.category===name).length}));
+ const categoryCounts=[...cats,...orphanCats.map(name=>({name,builtin:false}))].map(c=>({name:c.name,count:entries.filter(x=>x.category===c.name).length}));
  if(!status)return <div className="loading">正在启动 SafeVault…</div>;
  if(!status.unlocked)return <main className="auth-wrap"><div className="auth-card"><div className="brand-mark"><ShieldCheck size={30}/></div><div className="eyebrow">PRIVATE PASSWORD VAULT</div><h1>{status.exists?"欢迎回来":"创建你的安全保险箱"}</h1><p className="muted">{status.exists?"输入主密码以解锁本地密码库。":"设置一个强主密码。它是解密保险箱的唯一凭据。"}</p><form onSubmit={submitAuth} className="auth-form"><label>主密码<input autoFocus type="password" value={master} onChange={e=>setMaster(e.target.value)} placeholder="至少 12 个字符" minLength={12} required/></label>{!status.exists&&<label>确认主密码<input type="password" value={confirm} onChange={e=>setConfirm(e.target.value)} placeholder="再次输入主密码" required/></label>}{error&&<div className="error">{error}</div>}<button className="primary wide" disabled={busy}>{busy?"处理中…":status.exists?"解锁保险箱":"创建保险箱"}</button></form><div className="auth-foot"><LockKeyhole size={14}/> 本地加密 · 不上传服务器</div></div></main>;
  return <div className="app-shell">
@@ -68,7 +81,8 @@ function App(){
     {tab==="vault"&&<><div className="page-heading"><div><div className="eyebrow">YOUR DIGITAL SAFE</div><h1>密码库</h1><p>集中管理你的账号与密码，安全又省心。</p></div><button className="primary" onClick={()=>{setEditing(null);setShowForm(true)}}><Plus size={17}/>添加密码</button></div>
      <div className="stats-grid"><div className="stat-card"><div className="stat-icon blue"><KeyRound/></div><div><small>已保存密码</small><strong>{entries.length}</strong><span>条记录</span></div></div><div className="stat-card"><div className="stat-icon purple"><Star/></div><div><small>收藏项目</small><strong>{entries.filter(x=>x.favorite).length}</strong><span>个常用账号</span></div></div><div className="stat-card"><div className="stat-icon green"><ShieldCheck/></div><div><small>安全状态</small><strong>{weak+duplicates===0?"良好":"需关注"}</strong><span>{weak+duplicates===0?"暂未发现明显问题":`${weak+duplicates} 项待检查`}</span></div></div></div>
      <div className="toolbar"><div className="search"><Search size={17}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="搜索名称、用户名或网址…"/></div><button className="icon-button" title="刷新" onClick={()=>refresh()}><RefreshCw size={17}/></button></div>
-     <div className="category-row">{categories.map(c=><button key={c} className={`chip ${category===c?"selected":""}`} onClick={()=>setCategory(c)}>{c}</button>)}</div>
+     <div className="category-row">{filterCategories.map(c=><button key={c} className={`chip ${category===c?"selected":""}`} onClick={()=>setCategory(c)}>{c}</button>)}</div>
+     {allTags.length>0&&<div className="tag-row">{allTags.map(t=><button key={t} type="button" className={`tag-chip ${tagFilter===t?"selected":""}`} title={tagFilter===t?"点击取消该标签筛选":"按标签筛选"} onClick={()=>setTagFilter(tagFilter===t?null:t)}>#{t}</button>)}</div>}
      <div className="section-head"><h2>所有项目</h2><span>{filtered.length} 条记录</span></div>
      <div className={`vault-layout ${selectedEntry?"has-detail":""}`}>
       <div className="entry-list">
@@ -95,7 +109,8 @@ function App(){
        <div className="detail-field"><small>用户名 / 邮箱</small><b>{selectedEntry.username||"未填写"}</b>{selectedEntry.username&&<button title="复制用户名" onClick={()=>copy(selectedEntry.username)}><Copy size={14}/></button>}</div>
        <div className="detail-field"><small>密码</small><b className="secret">{showPassword?selectedEntry.password:"••••••••••••"}</b><button type="button" title={showPassword?"隐藏密码":"显示密码"} onClick={()=>setShowPassword(!showPassword)}>{showPassword?<EyeOff size={14}/>:<Eye size={14}/>}</button><button type="button" title="复制密码" onClick={()=>copy(selectedEntry.password)}><Copy size={14}/></button></div>
        <div className="detail-field"><small>网址</small><b>{selectedEntry.url||"未填写"}</b></div>
-       <div className="detail-field"><small>分类</small><b>{selectedEntry.category}</b></div>
+      <div className="detail-field"><small>分类</small><b>{selectedEntry.category}</b></div>
+      {(selectedEntry.tags||[]).length>0&&<div className="detail-field"><small>标签</small><b className="detail-tags">{selectedEntry.tags!.map(t=><span key={t} className="tag-chip static">#{t}</span>)}</b></div>}
        <div className="detail-notes"><small>备注</small><p>{selectedEntry.notes||"暂无备注"}</p></div>
        <div className="detail-actions"><button className="secondary" onClick={()=>{setEditing(selectedEntry);setShowForm(true)}}><Edit3 size={15}/>编辑</button><button className="secondary danger" onClick={()=>remove(selectedEntry.id)}><Trash2 size={15}/>删除</button></div>
        <div className="detail-date">最近更新：{new Date(selectedEntry.updatedAt).toLocaleString()}</div>
@@ -103,7 +118,15 @@ function App(){
      </div>
     </>}
     {tab==="generator"&&<><div className="page-heading"><div><div className="eyebrow">STRONG PASSWORDS</div><h1>密码生成器</h1><p>生成难以猜测的随机密码，避免重复使用。</p></div></div><div className="generator-card"><div className="generator-title"><div className="stat-icon purple"><KeyRound/></div><div><h2>生成安全密码</h2><p>密码仅在本机生成，不会发送到网络。</p></div></div><div className="generated-box"><code>{generated||"点击下方按钮生成密码"}</code><button className="icon-button" disabled={!generated} onClick={()=>copy(generated)}><Copy size={18}/></button></div><div className="range-label"><label>密码长度</label><b>{generatorLength} 位</b></div><input className="range" type="range" min="12" max="64" value={generatorLength} onChange={e=>setGeneratorLength(+e.target.value)}/><label className="check-option"><input type="checkbox" checked={generatorSymbols} onChange={e=>setGeneratorSymbols(e.target.checked)}/>包含特殊字符</label><button className="primary wide" onClick={async()=>setGenerated(await window.safeVault.generate({length:generatorLength,symbols:generatorSymbols}))}><RefreshCw size={17}/>生成新密码</button><div className="tip"><ShieldCheck size={17}/> 建议为每个网站使用不同的随机密码。</div></div></>}
-    {tab==="categories"&&<><div className="page-heading"><div><div className="eyebrow">ORGANIZE YOUR VAULT</div><h1>分类管理</h1><p>按用途浏览密码记录，点击分类即可查看对应项目。</p></div></div><div className="category-manage-grid">{categoryCounts.map(({name,count})=>{const I=iconFor(name);return <button className="category-card" key={name} onClick={()=>{setCategory(name);setTab("vault");setSelectedId(null)}}><span className="entry-logo"><I size={20}/></span><span><b>{name}</b><small>{count} 条记录</small></span><ChevronRight size={17}/></button>})}</div><div className="notice"><ShieldCheck size={19}/><div><b>分类说明</b><p>当前版本提供内置分类。自定义分类和标签将在后续版本加入；此页面不会修改或移动你的密码数据。</p></div></div></>}
+    {tab==="categories"&&<><div className="page-heading"><div><div className="eyebrow">ORGANIZE YOUR VAULT</div><h1>分类管理</h1><p>新建自定义分类，重命名或删除已有分类；受影响的记录会自动迁移。</p></div></div>
+     <div className="category-create"><input value={newCatName} onChange={e=>setNewCatName(e.target.value)} placeholder="新分类名称（最多 40 字）" maxLength={40} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();addCategory();}}}/><button className="primary" onClick={addCategory}><Plus size={16}/>新建分类</button></div>
+     {error&&<div className="error">{error}</div>}
+     <div className="category-manage-grid">{categoryCounts.map(({name,count})=>{const I=iconFor(name);const isBuiltin=cats.find(c=>c.name===name)?.builtin;return(
+      renamingCat===name
+      ?<div className="category-card editing" key={name}><span className="entry-logo"><I size={20}/></span><input autoFocus value={renameValue} onChange={e=>setRenameValue(e.target.value)} maxLength={40} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();doRenameCat();}if(e.key==="Escape"){e.preventDefault();setRenamingCat(null);}}}/><button className="icon-button" title="保存重命名" onClick={doRenameCat}><Check size={17}/></button><button className="icon-button" title="取消" onClick={()=>setRenamingCat(null)}><X size={17}/></button></div>
+      :<div className="category-card" key={name}><button type="button" className="category-main" onClick={()=>{setCategory(name);setTab("vault");setSelectedId(null)}}><span className="entry-logo"><I size={20}/></span><span className="category-info"><b>{name}{isBuiltin&&<small className="category-builtin">内置</small>}</b><small>{count} 条记录</small></span><ChevronRight size={17}/></button><div className="category-actions"><button type="button" title="重命名" onClick={()=>{setRenamingCat(name);setRenameValue(name);}}><Edit3 size={15}/></button><button type="button" title={isBuiltin?"内置分类不能删除，可重命名":"删除分类" } disabled={isBuiltin} onClick={()=>{setDeletingCat({name,builtin:!!isBuiltin});setDeleteMoveTo("其他");}}><Trash2 size={15}/></button></div></div>
+     )})}</div>
+     <div className="notice"><ShieldCheck size={19}/><div><b>分类说明</b><p>分类与记录同样加密存储。删除自定义分类时，其中的记录会迁移到你选择的目标分类；内置分类可重命名但不能删除，用于兜底。标签在编辑记录时添加。</p></div></div></>}
     {tab==="settings"&&<><div className="page-heading"><div><div className="eyebrow">PREFERENCES & SECURITY</div><h1>设置</h1><p>查看 SafeVault 当前运行方式与本地安全信息。</p></div></div><div className="settings-list"><section><div className="settings-icon"><LockKeyhole/></div><div><b>本地保险箱</b><p>密码记录保存在本机 SQLite 数据库中，记录内容使用 AES-256-GCM 加密。</p></div><span className="setting-state">已启用</span></section><section><div className="settings-icon"><KeyRound/></div><div><b>主密码派生</b><p>使用 Argon2id 从主密码派生保险箱密钥。主密码不会被保存。</p></div><span className="setting-state">已启用</span></section><section><div className="settings-icon"><ShieldCheck/></div><div><b>网络与同步</b><p>当前版本不提供账号系统、云端存储或云同步，核心密码管理功能可离线使用。</p></div><span className="setting-state">纯本地</span></section><section><div className="settings-icon"><Activity/></div><div><b>自动锁定</b><p>连续 5 分钟没有键盘或鼠标操作时自动锁定；设备进入系统休眠时也会锁定。</p></div><span className="setting-state">5 分钟</span></section></div>
 <div className="backup-card"><h2>外观</h2><p>选择界面主题；“跟随系统”会自动匹配 Windows 的深浅色模式，切换后立即生效并记住选择。</p><div className="theme-options"><label><input type="radio" name="sv-theme" checked={theme==="system"} onChange={()=>setTheme("system")}/>跟随系统</label><label><input type="radio" name="sv-theme" checked={theme==="light"} onChange={()=>setTheme("light")}/>明亮</label><label><input type="radio" name="sv-theme" checked={theme==="dark"} onChange={()=>setTheme("dark")}/>暗色</label></div></div>
      <div className="backup-card"><h2>加密备份与恢复</h2><p>备份使用独立口令通过 Argon2id 派生密钥，并以 AES-256-GCM 加密。备份口令不会保存，请务必妥善保管。</p><label>备份口令（至少 12 个字符）<input type="password" value={backupPassword} onChange={e=>setBackupPassword(e.target.value)} placeholder="设置独立的备份口令" minLength={12}/></label><button className="primary" disabled={backupBusy||backupPassword.length<12} onClick={exportBackup}>导出加密备份</button><div className="backup-divider"/><label>恢复口令<input type="password" value={restorePassword} onChange={e=>setRestorePassword(e.target.value)} placeholder="输入创建备份时使用的口令"/></label><button className="secondary" disabled={backupBusy||restorePassword.length<12} onClick={importBackup}>选择备份文件并恢复</button>{error&&<div className="error">{error}</div>}<small>恢复会替换当前密码库中的全部记录；恢复前请先备份当前数据。备份文件可迁移到其他设备，恢复后的记录使用当前保险箱主密码重新加密。</small></div>
@@ -111,19 +134,24 @@ function App(){
     {tab==="security"&&<><div className="page-heading"><div><div className="eyebrow">SECURITY OVERVIEW</div><h1>安全检查</h1><p>快速了解密码库中需要关注的项目。</p></div></div><div className="security-grid"><div className="security-card"><div className="stat-icon green"><ShieldCheck/></div><h2>{weak+duplicates===0?"状态良好":"需要关注"}</h2><p>根据本地记录进行基础检查。</p></div><div className="security-card"><div className="stat-icon orange"><ShieldAlert/></div><h2>{weak} 条</h2><p>密码长度少于 12 位</p></div><div className="security-card"><div className="stat-icon purple"><RefreshCw/></div><h2>{duplicates} 条</h2><p>重复密码记录（按记录数统计）</p></div></div><div className="notice"><ShieldAlert size={19}/><div><b>检查范围说明</b><p>当前 Demo 仅检查密码长度和重复情况，不会连接外部泄露数据库，也不代表密码绝对安全。请为重要账户启用多因素认证。</p></div></div></>}
    </div>
   </main>
-  {showForm&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setShowForm(false)}}><div className="modal"><div className="modal-head"><div><h2>{editing?"编辑密码":"添加密码"}</h2><p>记录会在本地加密后保存。</p></div><button className="icon-button" onClick={()=>setShowForm(false)}><X/></button></div><EntryForm initial={editing} onSave={save} onCancel={()=>setShowForm(false)}/></div></div>}
+  {showForm&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setShowForm(false)}}><div className="modal"><div className="modal-head"><div><h2>{editing?"编辑密码":"添加密码"}</h2><p>记录会在本地加密后保存。</p></div><button className="icon-button" onClick={()=>setShowForm(false)}><X/></button></div><EntryForm initial={editing} catNames={cats.map(c=>c.name).concat(orphanCats)} onSave={save} onCancel={()=>setShowForm(false)}/></div></div>}
+  {deletingCat&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setDeletingCat(null)}}><div className="modal"><div className="modal-head"><div><h2>删除分类「{deletingCat.name}」</h2><p>删除不可撤销。该分类下的记录会迁移到目标分类。</p></div><button className="icon-button" onClick={()=>setDeletingCat(null)}><X/></button></div><div className="entry-form"><label>迁移记录到<select value={deleteMoveTo} onChange={e=>setDeleteMoveTo(e.target.value)}>{cats.filter(c=>c.name!==deletingCat.name).map(c=><option key={c.name}>{c.name}</option>)}</select></label>{error&&<div className="error">{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={()=>setDeletingCat(null)}>取消</button><button type="button" className="secondary danger" onClick={doDeleteCat}><Trash2 size={15}/>删除并迁移</button></div></div></div></div>}
   {toast&&<div className="toast"><Check size={17}/>{toast}</div>}
  </div>
 }
-function EntryForm({initial,onSave,onCancel}:{initial:Entry|null;onSave:(v:Partial<Entry>)=>void;onCancel:()=>void}){
- const [v,setV]=useState<Partial<Entry>>(initial||{title:"",username:"",password:"",url:"",category:"网站",notes:"",favorite:false});
+function EntryForm({initial,catNames,onSave,onCancel}:{initial:Entry|null;catNames:string[];onSave:(v:Partial<Entry>)=>void;onCancel:()=>void}){
+ const [v,setV]=useState<Partial<Entry>>(initial||{title:"",username:"",password:"",url:"",category:catNames[0]||"网站",notes:"",favorite:false,tags:[]});
  const [visible,setVisible]=useState(false); const [err,setErr]=useState("");
+ const [tagInput,setTagInput]=useState("");
  const set=(k:keyof Entry,val:any)=>setV(p=>({...p,[k]:val}));
+ const addTag=()=>{const t=tagInput.trim().slice(0,40);setTagInput("");if(!t)return;const cur=v.tags||[];if(cur.length>=8){setErr("最多 8 个标签。");return;}if(cur.includes(t)){setErr("标签已存在。");return;}setErr("");set("tags",[...cur,t]);};
+ const removeTag=(t:string)=>set("tags",(v.tags||[]).filter(x=>x!==t));
  return <form className="entry-form" onSubmit={e=>{e.preventDefault();if(!v.title?.trim()||!v.password){setErr("名称和密码为必填项。");return;}onSave(v);}}>
   <label>名称 <input autoFocus value={v.title||""} onChange={e=>set("title",e.target.value)} placeholder="例如：Google"/></label>
-  <div className="form-grid"><label>分类<select value={v.category||"网站"} onChange={e=>set("category",e.target.value)}>{categories.slice(1).map(c=><option key={c}>{c}</option>)}</select></label><label>网址<input value={v.url||""} onChange={e=>set("url",e.target.value)} placeholder="https://example.com"/></label></div>
+  <div className="form-grid"><label>分类<select value={v.category||catNames[0]||"网站"} onChange={e=>set("category",e.target.value)}>{(v.category&&!catNames.includes(v.category)?[v.category]:[]).concat(catNames).map(c=><option key={c}>{c}</option>)}</select></label><label>网址<input value={v.url||""} onChange={e=>set("url",e.target.value)} placeholder="https://example.com"/></label></div>
   <label>用户名 / 邮箱<input value={v.username||""} onChange={e=>set("username",e.target.value)} placeholder="登录账号"/></label>
   <label>密码<div className="password-input"><input type={visible?"text":"password"} value={v.password||""} onChange={e=>set("password",e.target.value)} placeholder="输入密码"/><button type="button" onClick={()=>setVisible(!visible)}>{visible?<EyeOff size={17}/>:<Eye size={17}/>}</button></div></label>
+  <label>标签<div className="tag-editor">{(v.tags||[]).map(t=><button key={t} type="button" className="tag-chip static removable" title="点击移除标签" onClick={()=>removeTag(t)}>#{t}<X size={12}/></button>)}<input value={tagInput} onChange={e=>setTagInput(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"||e.key===","){e.preventDefault();addTag();}}} placeholder={(v.tags||[]).length?"再添加一个标签（回车确认）":"添加标签，如：工作 / 邮箱（回车确认）"} maxLength={40}/></div></label>
   <label>备注<textarea value={v.notes||""} onChange={e=>set("notes",e.target.value)} rows={3} placeholder="可选备注"/></label>
   <label className="check-option"><input type="checkbox" checked={!!v.favorite} onChange={e=>set("favorite",e.target.checked)}/>加入收藏</label>
   {err&&<div className="error">{err}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={onCancel}>取消</button><button className="primary">保存密码</button></div>

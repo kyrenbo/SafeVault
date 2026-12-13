@@ -9,10 +9,16 @@
 
 const fs = require("node:fs");
 const Database = require("better-sqlite3");
+const { runMigrations } = require("./migrations.cjs");
 
+// 迁移前核心结构（1.0.x 历史库满足）；迁移后还要求 vault_meta（1.1+）。
 const REQUIRED_SCHEMA = Object.freeze({
   meta: ["key", "value"],
   entries: ["id", "nonce", "ciphertext", "tag", "created_at", "updated_at"]
+});
+const POST_MIGRATION_SCHEMA = Object.freeze({
+  ...REQUIRED_SCHEMA,
+  vault_meta: ["key", "nonce", "ciphertext", "tag"]
 });
 
 const SCHEMA_SQL = `
@@ -31,11 +37,11 @@ function checkIntegrity(db) {
   }
 }
 
-function checkSchema(db) {
+function checkSchema(db, schema = REQUIRED_SCHEMA) {
   const problems = [];
   const tableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?");
   const tableColumns = db.prepare("SELECT name FROM pragma_table_info(?)");
-  for (const [table, columns] of Object.entries(REQUIRED_SCHEMA)) {
+  for (const [table, columns] of Object.entries(schema)) {
     if (!tableExists.get(table)) { problems.push(`缺少表 ${table}`); continue; }
     const actual = new Set(tableColumns.all(table).map(c => c.name));
     for (const column of columns) if (!actual.has(column)) problems.push(`表 ${table} 缺少字段 ${column}`);
@@ -53,6 +59,13 @@ function initializeDatabase(db) {
   checkSchema(db);
 }
 
+// 结构校验 → 迁移 → 迁移后全量校验。迁移失败抛错（该迁移已回滚），由 openDatabase 调用方处理。
+function migrate(db) {
+  const result = runMigrations(db);
+  checkSchema(db, POST_MIGRATION_SCHEMA);
+  return result;
+}
+
 // 打开（必要时初始化）数据库：
 // - 文件不存在：创建表结构并立即校验；
 // - 文件存在：先做完整性与结构校验，失败则关闭句柄并抛错（不覆盖、不修复）。
@@ -67,6 +80,7 @@ function openDatabase(dbPath) {
     db.pragma("journal_mode = WAL");
     db.pragma("foreign_keys = ON");
     if (isExisting) verifyDatabase(db); else initializeDatabase(db);
+    migrate(db);
   } catch (error) {
     if (db) { try { db.close(); } catch (_) { /* 关闭失败时保留原始错误 */ } }
     if (error && error.code === "ERR_DLOPEN_FAILED") throw error; // 原生模块加载问题属于环境错误，原样抛出
@@ -96,4 +110,4 @@ function atomicReplaceEntries(db, rows) {
   return rows.length;
 }
 
-module.exports = { REQUIRED_SCHEMA, checkIntegrity, checkSchema, verifyDatabase, initializeDatabase, openDatabase, atomicReplaceEntries };
+module.exports = { REQUIRED_SCHEMA, POST_MIGRATION_SCHEMA, checkIntegrity, checkSchema, verifyDatabase, initializeDatabase, migrate, openDatabase, atomicReplaceEntries };

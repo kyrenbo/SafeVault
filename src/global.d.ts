@@ -7,9 +7,12 @@ declare global {
       onLocked:(callback:(info:{reason:string})=>void)=>()=>void;
       create:(p:string)=>Promise<any>; unlock:(p:string)=>Promise<any>; lock:()=>Promise<any>;
       list:()=>Promise<Entry[]>; save:(v:Partial<Entry>)=>Promise<any>; remove:(id:string)=>Promise<any>;
+      categories:()=>Promise<Category[]>; createCategory:(name:string)=>Promise<any>;
+      renameCategory:(oldName:string,newName:string)=>Promise<any>; deleteCategory:(name:string,moveTo:string)=>Promise<any>;
       generate:(o:{length:number;symbols:boolean})=>Promise<string>; copy:(s:string)=>Promise<any>;
       exportBackup:(p:string)=>Promise<{ok?:boolean;canceled?:boolean;count?:number}>; importBackup:(p:string)=>Promise<{ok?:boolean;canceled?:boolean;count?:number}>;
     }
   }
-  interface Entry { id:string; title:string; username:string; password:string; url:string; category:string; notes:string; favorite:boolean; createdAt:string; updatedAt:string; }
+  interface Entry { id:string; title:string; username:string; password:string; url:string; category:string; notes:string; favorite:boolean; tags?:string[]; createdAt:string; updatedAt:string; }
+  interface Category { name:string; builtin:boolean; }
 }
