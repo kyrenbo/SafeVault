@@ -209,6 +209,18 @@ async function main() {
     await ev(`window.__set(document.querySelector('.backup-card input[placeholder="输入创建备份时使用的口令"]'), 'BackupPass!2026'); 'ok'`);
     await ev(`[...document.querySelectorAll('.backup-card button')].find(b=>b.textContent.includes('选择备份文件并恢复')).click(); 'ok'`);
     await waitFor(`[...document.querySelectorAll('.toast')].some(t=>t.textContent.includes('恢复成功'))`, 20000, '恢复成功提示');
+    // --- 10. 桌面行为设置（1.2.0） ---
+    await ev(`[...document.querySelectorAll('.nav-item')].find(b=>b.textContent.includes('设置')).click(); 'ok'`);
+    await waitFor(`document.querySelector('.backup-card .ui-select')`, 5000, '桌面行为卡');
+    const ver = await ev(`document.querySelector('.ui-meta span').textContent`);
+    assert(ver.includes('版本 1.2.0'), '设置页显示应用版本', ver);
+    const lockBefore = await ev(`window.safeVault.uiSettings().then(s=>s.autoLockMinutes)`);
+    await ev(`document.querySelectorAll('.backup-card .ui-select')[0].value = '15'; document.querySelectorAll('.backup-card .ui-select')[0].dispatchEvent(new Event('change', { bubbles: true })); 'ok'`);
+    await sleep(400);
+    const lockAfter = await ev(`window.safeVault.uiSettings().then(s=>s.autoLockMinutes)`);
+    assert(lockAfter === 15 && lockBefore === 5, '自动锁定时长改为 15 分钟并持久化', `before=${lockBefore} after=${lockAfter}`);
+    // 托盘/全局快捷键为主进程对象，无法从渲染层断言，见 SECURITY_TEST_PLAN 实机清单。
+
     await waitFor(`document.querySelector('.backup-history')`, 5000, '导出历史列表');
     await ev(`[...document.querySelectorAll('.nav-item')].find(b=>b.textContent.includes('密码库')).click(); 'ok'`);
     await sleep(400);

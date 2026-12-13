@@ -1,4 +1,5 @@
-const { app, BrowserWindow, ipcMain, clipboard, dialog, powerMonitor } = require("electron");
+const { app, BrowserWindow, ipcMain, clipboard, dialog, powerMonitor, Tray, Menu, globalShortcut, nativeImage } = require("electron");
+const { loadUiSettings, saveUiSettings } = require("./ui-settings.cjs");
 const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
@@ -8,8 +9,12 @@ const { encryptObject: encryptWithKey, decryptObject: decryptWithKey } = require
 const { listCategories, createCategory, renameCategory, deleteCategory } = require("./categories.cjs");
 const { writeBackupFile, inspectBackupFile, restoreBackupFile } = require("./backup.cjs");
 
+// 测试隔离：设置了 SAFEVAULT_DATA_DIR 时，数据库与桌面偏好等全部随 userData 一起进临时目录。
+if (process.env.SAFEVAULT_DATA_DIR) app.setPath("userData", process.env.SAFEVAULT_DATA_DIR);
 let win, db, vaultKey = null;
-const AUTO_LOCK_MS = 5 * 60 * 1000;
+let uiSettings = null; // whenReady 后载入（依赖 userData 路径）
+let tray = null, isQuitting = false;
+const SHORTCUT = "CtrlOrCommand+Alt+L";
 const CLIPBOARD_CLEAR_MS = 30 * 1000;
 let lastActivityAt = Date.now(), idleTimer = null, clipboardTimer = null, lastCopiedText = null;
 // 隔离数据目录：自动化/实机验证可用 SAFEVAULT_DATA_DIR 指向临时目录，避免触碰真实密码库。
@@ -55,6 +60,7 @@ async function unlockVault(masterPassword) {
   if (!crypto.timingSafeEqual(Buffer.from(verifier), Buffer.from(verifierRow.value))) throw new Error("主密码不正确。");
   vaultKey = candidate;
   recordActivity();
+  updateTrayTooltip();
   return { ok:true };
 }
 function clearClipboardIfOwned() {
@@ -66,15 +72,37 @@ function clearClipboardIfOwned() {
 function lockVault(reason = "manual") {
   vaultKey = null;
   clearClipboardIfOwned();
+  updateTrayTooltip();
   if (win && !win.isDestroyed()) win.webContents.send("vault:locked", { reason });
   return {ok:true};
 }
 function recordActivity() { lastActivityAt = Date.now(); }
 function startIdleMonitor() {
-  if (idleTimer) clearInterval(idleTimer);
+  clearInterval(idleTimer);
   idleTimer = setInterval(() => {
-    if (vaultKey && Date.now() - lastActivityAt >= AUTO_LOCK_MS) lockVault("idle");
+    if (uiSettings && vaultKey && uiSettings.autoLockMinutes > 0 && Date.now() - lastActivityAt >= uiSettings.autoLockMinutes * 60 * 1000) lockVault("idle");
   }, 1000);
+}
+// --- 托盘 / 全局快捷键（1.2） ---
+function createTray() {
+  tray = new Tray(path.join(__dirname, "..", "assets", "tray.png"));
+  tray.setToolTip("SafeVault");
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: "显示 SafeVault", click: () => { if (win && !win.isDestroyed()) { win.show(); win.focus(); } else createWindow(); } },
+    { label: "立即锁定", enabled: true, click: () => { if (vaultKey) lockVault("manual"); else if (win && !win.isDestroyed()) { win.show(); win.focus(); } } },
+    { type: "separator" },
+    { label: "退出", click: () => app.quit() }
+  ]));
+  tray.on("click", () => { if (win && !win.isDestroyed()) { win.show(); win.focus(); } else createWindow(); });
+}
+function updateTrayTooltip() {
+  if (tray) tray.setToolTip(vaultKey ? "SafeVault — 已解锁" : "SafeVault — 已锁定");
+}
+function applyGlobalShortcut() {
+  globalShortcut.unregister(SHORTCUT);
+  if (!uiSettings.globalShortcutEnabled) return "disabled";
+  const ok = globalShortcut.register(SHORTCUT, () => { if (vaultKey) lockVault("manual"); else if (win && !win.isDestroyed()) { win.show(); win.focus(); } });
+  return ok ? "registered" : "conflict"; // 冲突时下次应用设置时重试
 }
 function copyToClipboard(value) {
   const text = String(value);
@@ -182,13 +210,16 @@ function getBackupMeta() {
 
 function createWindow() {
   win = new BrowserWindow({ width:1280, height:820, minWidth:900, minHeight:650,
-    backgroundColor:"#0b1220", title:"SafeVault",
+    backgroundColor:"#0b1220", title:"SafeVault", icon:path.join(__dirname,"..","assets","icon.png"),
     webPreferences:{ preload:path.join(__dirname,"preload.cjs"), contextIsolation:true, nodeIntegration:false, sandbox:true }
   });
+  // 关闭行为：默认最小化到托盘（可设置改为直接退出）；托盘菜单“退出”与 app.quit() 会置位 isQuitting 放行真正关闭。
+  win.on("close", e => { if (!isQuitting && uiSettings?.minimizeToTray) { e.preventDefault(); win.hide(); } });
   if (process.env.VITE_DEV_SERVER_URL) win.loadURL(process.env.VITE_DEV_SERVER_URL);
   else win.loadFile(path.join(__dirname,"../dist/index.html"));
 }
 app.whenReady().then(() => {
+  uiSettings = loadUiSettings(path.join(app.getPath("userData"), "ui-settings.json"));
   try {
     initDb();
   } catch (error) {
@@ -216,9 +247,17 @@ app.whenReady().then(() => {
   ipcMain.handle("backup:inspect", () => inspectBackup());
   ipcMain.handle("backup:meta", () => getBackupMeta());
   ipcMain.handle("clipboard:copy", (_,s) => copyToClipboard(s));
+  ipcMain.handle("ui:get", () => ({ ...uiSettings, version: app.getVersion(), dataDir: app.getPath("userData"), shortcut: applyGlobalShortcut() }));
+  ipcMain.handle("ui:set", (_, patch) => {
+    const file = path.join(app.getPath("userData"), "ui-settings.json");
+    uiSettings = saveUiSettings(file, { ...uiSettings, ...patch });
+    return { ...uiSettings, version: app.getVersion(), dataDir: app.getPath("userData"), shortcut: applyGlobalShortcut() };
+  });
   createWindow();
+  createTray();
+  applyGlobalShortcut();
   startIdleMonitor();
   powerMonitor.on("suspend", () => { if (vaultKey) lockVault("suspend"); });
 });
-app.on("before-quit", () => { vaultKey = null; clearClipboardIfOwned(); if (idleTimer) clearInterval(idleTimer); if(db) db.close(); });
-app.on("window-all-closed", () => { if(process.platform!=="darwin") app.quit(); });
+app.on("before-quit", () => { isQuitting = true; vaultKey = null; clearClipboardIfOwned(); clearInterval(idleTimer); globalShortcut.unregisterAll(); if (tray) tray.destroy(); if(db) db.close(); });
+app.on("window-all-closed", () => { if(process.platform!=="darwin") app.quit(); }); // 仅当关闭行为为“退出应用”时走到这里

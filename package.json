@@ -1,6 +1,6 @@
 {
   "name": "safevault-desktop",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "private": true,
   "description": "纯本地加密密码保险箱桌面应用（自定义分类、标签、主题切换、数据库迁移）",
   "main": "electron/main.cjs",
@@ -10,7 +10,8 @@
     "start": "electron .",
     "test": "cross-env ELECTRON_RUN_AS_NODE=1 electron --test",
     "test:security": "cross-env ELECTRON_RUN_AS_NODE=1 electron --test tests/*.test.cjs",
-    "test:e2e": "node tests/e2e.cjs"
+    "test:e2e": "node tests/e2e.cjs",
+    "dist": "electron-builder --win nsis --publish never"
   },
   "dependencies": {
     "argon2": "^0.41.1",
@@ -26,8 +27,35 @@
     "concurrently": "^9.1.2",
     "cross-env": "^7.0.3",
     "electron": "^33.2.1",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.7.2",
     "vite": "^6.0.5",
     "wait-on": "^8.0.1"
+  },
+  "build": {
+    "appId": "dev.kyrenbo.safevault",
+    "productName": "SafeVault",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "electron/**",
+      "assets/**"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "SafeVault-${version}-setup.${ext}"
+    },
+    "npmRebuild": false,
+    "buildDependenciesFromSource": false
   }
 }

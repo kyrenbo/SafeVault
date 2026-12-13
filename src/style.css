@@ -91,3 +91,9 @@
 .backup-history-item span{font-size:var(--font-xs);color:var(--c-text-muted);flex:none}
 .notice.backup-remind{align-items:center;margin:0 0 18px}
 .notice.backup-remind .secondary{height:34px;padding:0 12px;flex:none}
+/* SafeVault 1.2.0: 桌面行为设置 */
+.backup-card .ui-select{margin-top:7px;width:100%;height:36px;padding:0 10px;border-radius:8px;border:1px solid var(--c-border-2);background:var(--c-surface-2);color:var(--c-text-2);font-size:var(--font-sm)}
+.backup-card .check-line{display:flex;align-items:center;gap:9px;margin:13px 0;font-size:var(--font-sm);color:var(--c-text-2)}
+.backup-card .check-line input{width:16px;height:16px;accent-color:var(--c-accent)}
+.backup-card .check-line .shortcut-warn{color:var(--c-danger);font-size:var(--font-xs)}
+.backup-card .ui-meta{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:13px;padding-top:11px;border-top:1px solid var(--c-border-1);font-size:var(--font-xs);color:var(--c-text-muted);overflow-wrap:anywhere}
