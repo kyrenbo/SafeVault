@@ -32,9 +32,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function main() {
   const electronPath = require('electron'); // npm 包导出可执行文件路径
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'safevault-e2e-'));
+  const backupDir = path.join(dataDir, 'backups');
+  fs.mkdirSync(backupDir, { recursive: true });
   const child = spawn(electronPath, ['.', '--remote-debugging-port=0'], {
     cwd: ROOT,
-    env: (() => { const e = { ...process.env, SAFEVAULT_DATA_DIR: dataDir }; delete e.ELECTRON_RUN_AS_NODE; return e; })(),
+    env: (() => { const e = { ...process.env, SAFEVAULT_DATA_DIR: dataDir, SAFEVAULT_TEST_DIALOG_DIR: backupDir }; delete e.ELECTRON_RUN_AS_NODE; return e; })(),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const killApp = () => {
@@ -182,6 +184,35 @@ async function main() {
     await sleep(400);
     const migratedCat = await ev(`[...document.querySelectorAll('.entry-row')].find(r=>r.textContent.includes('E2E 标签记录')).querySelector('.category-tag').textContent`);
     assert(migratedCat === '其他', '删除分类后记录迁移到「其他」', migratedCat);
+
+    // --- 9. 备份导出 / 预览 / 错误口令 / 恢复全链路（SAFEVAULT_TEST_DIALOG_DIR 替代原生对话框） ---
+    await ev(`[...document.querySelectorAll('.nav-item')].find(b=>b.textContent.includes('设置')).click(); 'ok'`);
+    await sleep(400);
+    await ev(`window.__set(document.querySelector('.backup-card input[placeholder="设置独立的备份口令"]'), 'BackupPass!2026'); 'ok'`);
+    await ev(`[...document.querySelectorAll('.backup-actions button')].find(b=>b.textContent.includes('导出加密备份')).click(); 'ok'`);
+    await waitFor(`[...document.querySelectorAll('.toast')].some(t=>t.textContent.includes('已导出'))`, 20000, '导出成功提示');
+    const backupFile = path.join(backupDir, 'test-export.svbackup');
+    assert(fs.existsSync(backupFile), '备份文件已写入测试目录');
+    const backupEnv = JSON.parse(fs.readFileSync(backupFile, 'utf8'));
+    assert(backupEnv.format === 'SAFEVAULT_BACKUP' && backupEnv.entryCount === 2 && /^\d{4}-/.test(backupEnv.exportedAt), '封套含格式/记录数/导出时间元数据', JSON.stringify({ f: backupEnv.format, n: backupEnv.entryCount }));
+    assert(!fs.readFileSync(backupFile, 'utf8').includes('BackupPass!2026'), '备份口令不出现在文件中');
+    await ev(`[...document.querySelectorAll('.backup-actions button')].find(b=>b.textContent.includes('预览备份信息')).click(); 'ok'`);
+    await waitFor(`document.querySelector('.backup-inspect')`, 8000, '备份预览信息块');
+    const inspectText = await ev(`document.querySelector('.backup-inspect').textContent`);
+    assert(inspectText.includes('SAFEVAULT_BACKUP') && inspectText.includes('2'), '预览显示格式与记录数（未解密）', inspectText);
+    await ev(`window.confirm = () => true; 'ok'`);
+    await ev(`window.__set(document.querySelector('.backup-card input[placeholder="输入创建备份时使用的口令"]'), 'WrongPass!2026'); 'ok'`);
+    await ev(`[...document.querySelectorAll('.backup-card button')].find(b=>b.textContent.includes('选择备份文件并恢复')).click(); 'ok'`);
+    await waitFor(`document.querySelector('.backup-card .error')`, 20000, '错误口令错误提示');
+    const restoreErr = await ev(`document.querySelector('.backup-card .error').textContent`);
+    assert(restoreErr.includes('备份口令错误'), '错误恢复口令被明确拒绝', restoreErr);
+    await ev(`window.__set(document.querySelector('.backup-card input[placeholder="输入创建备份时使用的口令"]'), 'BackupPass!2026'); 'ok'`);
+    await ev(`[...document.querySelectorAll('.backup-card button')].find(b=>b.textContent.includes('选择备份文件并恢复')).click(); 'ok'`);
+    await waitFor(`[...document.querySelectorAll('.toast')].some(t=>t.textContent.includes('恢复成功'))`, 20000, '恢复成功提示');
+    await waitFor(`document.querySelector('.backup-history')`, 5000, '导出历史列表');
+    await ev(`[...document.querySelectorAll('.nav-item')].find(b=>b.textContent.includes('密码库')).click(); 'ok'`);
+    await sleep(400);
+    await waitFor(`document.querySelector('.entry-row')`, 5000, '恢复后记录列表还原');
 
     // --- 8. typography token 生效（全局字体放大；须在锁定前，认证页无 .page-heading） ---
     const fonts = await ev(`({ h1: getComputedStyle(document.querySelector('.page-heading h1')).fontSize, primary: getComputedStyle(document.querySelector('.page-heading button.primary')).fontSize, rowTitle: getComputedStyle(document.querySelector('.entry-info b')).fontSize })`);

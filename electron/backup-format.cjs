@@ -51,6 +51,9 @@ function validateBackupEnvelope(envelope) {
       !envelope.kdf || Object.keys(BACKUP_KDF).some(key => envelope.kdf[key] !== BACKUP_KDF[key])) {
     throw new Error("备份格式或加密参数不受支持。");
   }
+  // 1.1.1：封套新增可选明文元数据（恢复前预览用），旧备份无这些字段仍可读。
+  if (envelope.exportedAt !== undefined && !isValidIsoDate(envelope.exportedAt)) throw new Error("备份导出时间无效。");
+  if (envelope.entryCount !== undefined && (!Number.isInteger(envelope.entryCount) || envelope.entryCount < 0 || envelope.entryCount > MAX_ENTRIES)) throw new Error("备份记录数量无效。");
   const salt = decodeBase64Exact(envelope.salt, 16, "Salt");
   const nonce = decodeBase64Exact(envelope.nonce, 12, "Nonce");
   const tag = decodeBase64Exact(envelope.tag, 16, "认证标签");

@@ -3,10 +3,10 @@ const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
 const argon2 = require("argon2");
-const { openDatabase, atomicReplaceEntries } = require("./db-safety.cjs");
+const { openDatabase } = require("./db-safety.cjs");
 const { encryptObject: encryptWithKey, decryptObject: decryptWithKey } = require("./vault-crypto.cjs");
 const { listCategories, createCategory, renameCategory, deleteCategory } = require("./categories.cjs");
-const { BACKUP_FORMAT, BACKUP_KDF, MAX_BACKUP_BYTES, MAX_BACKUP_PLAINTEXT_BYTES, validateBackupPayload, validateBackupEnvelope } = require("./backup-format.cjs");
+const { writeBackupFile, inspectBackupFile, restoreBackupFile } = require("./backup.cjs");
 
 let win, db, vaultKey = null;
 const AUTO_LOCK_MS = 5 * 60 * 1000;
@@ -125,47 +125,59 @@ function generatePassword(opts={}) {
   return out;
 }
 
-async function deriveBackupKey(password, salt) {
-  if (typeof password !== "string" || password.length < 12) throw new Error("备份口令至少需要 12 个字符。");
-  return argon2.hash(password, { type:argon2.argon2id, salt, timeCost:BACKUP_KDF.timeCost, memoryCost:BACKUP_KDF.memoryCost, parallelism:BACKUP_KDF.parallelism, hashLength:BACKUP_KDF.hashLength, raw:true });
+// 原生文件对话框层。设置 SAFEVAULT_TEST_DIALOG_DIR（自动化测试专用）时用固定路径替代，
+// 使 e2e 能在不驱动系统对话框的情况下跑通导出/恢复全链路；正常运行不受影响。
+const TEST_DIALOG_DIR = process.env.SAFEVAULT_TEST_DIALOG_DIR || null;
+async function pickSavePath() {
+  if (TEST_DIALOG_DIR) return { canceled: false, filePath: path.join(TEST_DIALOG_DIR, "test-export.svbackup") };
+  return dialog.showSaveDialog(win, { title:"导出加密备份", defaultPath:`SafeVault-Backup-${new Date().toISOString().slice(0,10)}.svbackup`, filters:[{name:"SafeVault 加密备份",extensions:["svbackup"]}] });
+}
+async function pickOpenPath() {
+  if (TEST_DIALOG_DIR) {
+    const p = path.join(TEST_DIALOG_DIR, "test-export.svbackup");
+    return fs.existsSync(p) ? { canceled: false, filePaths: [p] } : { canceled: true };
+  }
+  return dialog.showOpenDialog(win, { title:"恢复加密备份", properties:["openFile"], filters:[{name:"SafeVault 加密备份",extensions:["svbackup"]}] });
+}
+// 备份元数据（加密存于 vault_meta，仅元数据不含口令）：最近导出时间 + 最多 10 条导出历史。
+function recordBackupMeta(filePath, count) {
+  const row = db.prepare("SELECT nonce,ciphertext,tag FROM vault_meta WHERE key='backup-meta'").get();
+  const meta = row ? decryptObject("backup-meta", row) : { lastBackupAt: null, history: [] };
+  const now = new Date().toISOString();
+  meta.lastBackupAt = now;
+  meta.history = [{ file: filePath, count, exportedAt: now }, ...(Array.isArray(meta.history) ? meta.history : [])].slice(0, 10);
+  const enc = encryptObject("backup-meta", meta);
+  db.prepare(`INSERT INTO vault_meta(key,nonce,ciphertext,tag) VALUES('backup-meta',@nonce,@ciphertext,@tag)
+    ON CONFLICT(key) DO UPDATE SET nonce=@nonce,ciphertext=@ciphertext,tag=@tag`).run(enc);
 }
 async function exportEncryptedBackup(password) {
   requireUnlocked();
-  const entries = db.prepare("SELECT * FROM entries ORDER BY created_at ASC").all().map(r => ({id:r.id,...decryptObject(r.id,r),createdAt:r.created_at,updatedAt:r.updated_at}));
-  const plain = JSON.stringify({format:BACKUP_FORMAT,version:1,exportedAt:new Date().toISOString(),entries});
-  if (Buffer.byteLength(plain, "utf8") > MAX_BACKUP_PLAINTEXT_BYTES) throw new Error("密码库内容过大，无法创建当前格式的备份。");
-  const salt=crypto.randomBytes(16), nonce=crypto.randomBytes(12), key=await deriveBackupKey(password,salt);
-  try {
-    const c=crypto.createCipheriv("aes-256-gcm",key,nonce); c.setAAD(Buffer.from(BACKUP_FORMAT+":1"));
-    const ciphertext=Buffer.concat([c.update(plain,"utf8"),c.final()]);
-    const envelope={format:BACKUP_FORMAT,version:1,kdf:BACKUP_KDF,salt:b64(salt),nonce:b64(nonce),tag:b64(c.getAuthTag()),ciphertext:b64(ciphertext)};
-    const r=await dialog.showSaveDialog(win,{title:"导出加密备份",defaultPath:`SafeVault-Backup-${new Date().toISOString().slice(0,10)}.svbackup`,filters:[{name:"SafeVault 加密备份",extensions:["svbackup"]}]});
-    if(r.canceled||!r.filePath)return {canceled:true};
-    fs.writeFileSync(r.filePath,JSON.stringify(envelope),{mode:0o600});
-    return {ok:true,count:entries.length};
-  } finally {key.fill(0);}
+  const r = await pickSavePath();
+  if (r.canceled || !r.filePath) return { canceled: true };
+  requireUnlocked();
+  const result = await writeBackupFile(db, vaultKey, password, r.filePath);
+  recordBackupMeta(r.filePath, result.count);
+  return { ok: true, count: result.count };
 }
 async function importEncryptedBackup(password) {
   requireUnlocked();
-  const r=await dialog.showOpenDialog(win,{title:"恢复加密备份",properties:["openFile"],filters:[{name:"SafeVault 加密备份",extensions:["svbackup"]}]});
-  if(r.canceled||!r.filePaths?.[0])return {canceled:true};
-  const stat=fs.statSync(r.filePaths[0]); if(stat.size<100||stat.size>MAX_BACKUP_BYTES)throw new Error("备份文件大小无效（允许范围 100 B 至 50 MB）。");
-  let env;try{env=JSON.parse(fs.readFileSync(r.filePaths[0],"utf8"));}catch{throw new Error("无法读取备份文件，文件可能已损坏。");}
-  const {salt,nonce,tag,ciphertext}=validateBackupEnvelope(env);
-  const key=await deriveBackupKey(password,salt);let entries;let plain=null;
-  try{
-    const d=crypto.createDecipheriv("aes-256-gcm",key,nonce);d.setAAD(Buffer.from(BACKUP_FORMAT+":1"));d.setAuthTag(tag);
-    plain=Buffer.concat([d.update(ciphertext),d.final()]);
-    let data;try{data=JSON.parse(plain.toString("utf8"));}catch{throw new Error("备份数据无法解析。");}
-    entries=validateBackupPayload(data);
-  } catch(e) {
-    if(["备份格式","备份记录","备份中","备份数据"].some(x=>e.message?.includes(x)))throw e;
-    throw new Error("备份口令错误，或备份文件已损坏。");
-  } finally { key.fill(0); if(plain)plain.fill(0); }
+  const r = await pickOpenPath();
+  if (r.canceled || !r.filePaths?.[0]) return { canceled: true };
   requireUnlocked();
-  const now=new Date().toISOString();const rows=entries.map(e=>({id:e.id,...encryptObject(e.id,e),created_at:e.createdAt||now,updated_at:e.updatedAt||now}));
   // 原子替换：删除、插入与事务内完整性检查任一步失败都会回滚，原记录保持不变（见 db-safety.cjs）。
-  return {ok:true,count:atomicReplaceEntries(db,rows)};
+  return restoreBackupFile(db, vaultKey, password, r.filePaths[0]);
+}
+// 预览与恢复共用同一文件选择；预览不解密、不需要备份口令，只读封套元数据。
+async function inspectBackup() {
+  requireUnlocked();
+  const r = await pickOpenPath();
+  if (r.canceled || !r.filePaths?.[0]) return { canceled: true };
+  return { ...inspectBackupFile(r.filePaths[0]), file: r.filePaths[0] };
+}
+function getBackupMeta() {
+  requireUnlocked();
+  const row = db.prepare("SELECT nonce,ciphertext,tag FROM vault_meta WHERE key='backup-meta'").get();
+  return row ? decryptObject("backup-meta", row) : { lastBackupAt: null, history: [] };
 }
 
 function createWindow() {
@@ -201,6 +213,8 @@ app.whenReady().then(() => {
   ipcMain.handle("password:generate", (_,o) => generatePassword(o));
   ipcMain.handle("backup:export", (_,p) => exportEncryptedBackup(p));
   ipcMain.handle("backup:import", (_,p) => importEncryptedBackup(p));
+  ipcMain.handle("backup:inspect", () => inspectBackup());
+  ipcMain.handle("backup:meta", () => getBackupMeta());
   ipcMain.handle("clipboard:copy", (_,s) => copyToClipboard(s));
   createWindow();
   startIdleMonitor();
