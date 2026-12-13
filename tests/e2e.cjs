@@ -154,6 +154,18 @@ async function main() {
     assert(fonts.primary === '13px', '主按钮使用 --font-sm（13px）', fonts.primary);
     assert(fonts.rowTitle === '13px', '记录标题使用 --font-sm（13px）', fonts.rowTitle);
 
+    // --- 9. 主题切换（顶栏按钮：明亮 → 暗色 → 明亮） ---
+    await ev(`document.querySelector('.top-actions button.avatar').click(); 'ok'`);
+    await sleep(300);
+    const themeDark = await ev(`document.documentElement.dataset.theme`);
+    assert(themeDark === 'dark', '顶栏一键切换到暗色主题', String(themeDark));
+    const darkBg = await ev(`getComputedStyle(document.body).backgroundColor`);
+    assert(darkBg === 'rgb(17, 24, 21)', '暗色主题背景色生效', darkBg);
+    assert(await ev(`localStorage.getItem('safevault.theme')`) === 'dark', '主题选择写入 localStorage 持久化');
+    await ev(`document.querySelector('.top-actions button.avatar').click(); 'ok'`);
+    await sleep(300);
+    assert(await ev(`document.documentElement.dataset.theme`) === 'light', '再次点击切回明亮主题');
+
     // --- 9. 锁定后敏感状态清空 ---
     await ev(`document.querySelector('.sidebar-bottom .nav-item').click(); 'ok'`);
     await waitFor(`document.querySelector('.auth-wrap')`, 5000, '再次锁定');

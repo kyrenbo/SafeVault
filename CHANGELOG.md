@@ -1,5 +1,10 @@
 # 更新日志
 
+## 1.0.7
+- 主题切换（规划 Epic F1 提前）：界面色板全部 token 化（30 个语义色 `--c-page`…`--c-danger-soft`，明亮值与原版逐色一致），新增暗色主题与 `[data-theme]` 应用机制，`color-scheme` 联动原生控件与滚动条。
+- 顶栏一键切换明亮/暗色（太阳/月亮图标）；设置页新增“外观”卡：跟随系统（默认，监听 Windows 深浅色变化）/明亮/暗色三选一，选择写入 localStorage 持久化。
+- `test:e2e` 增至 22 项断言：顶栏切换暗色、`data-theme` 生效、背景色计算值切换、localStorage 持久化、切回明亮。
+
 ## 1.0.6
 - 新增 `npm run test:e2e`（`tests/e2e.cjs`）：真实 Electron 运行时端到端测试，18 项断言覆盖创建保险箱、数据库加密落盘（主密码/记录密码不出现在 SQLite 文件）、手动锁定、错误口令拒绝、正确口令解锁、记录行语义结构、详情面板密码显隐、锁定后敏感状态清空与 typography token 生效。需 Node 22+，使用隔离数据目录（`SAFEVAULT_DATA_DIR`），不触碰真实密码库。
 - 建立 typography tokens（`--font-xs` 至 `--font-3xl`）并全局放大一档（规划 §7.3 / Epic E4，同时补齐规划文档 1.0.5 基线中缺失的字体调整）；正文/按钮/表单 11px→13px，次要说明 9-10px→12px，页面标题 25px→26px，控件高度与图标框同步调整。
