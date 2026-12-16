@@ -79,3 +79,20 @@ test('AES-256-GCM authentication rejects a modified ciphertext', () => {
   decipher.setAuthTag(tag);
   assert.throws(() => { decipher.update(encrypted); decipher.final(); });
 });
+
+test('version 2 requires a well-formed category list; unknown icon and color ids are tolerated', () => {
+  const base = { format:BACKUP_FORMAT, version:2, exportedAt:iso, entries:[entry()] };
+  assert.equal(validateBackupPayload({ ...base, categories:[] }).length, 1);
+  assert.equal(validateBackupPayload({ ...base, categories:[{name:'游戏',builtin:false,icon:'gamepad',color:'pink'},{name:'unicorn',builtin:true,icon:'whatever',color:'neon'}] }).length, 1);
+  for (const categories of [undefined, 'x', [{name:'游戏'}], [{name:' 游戏',builtin:false}], [{name:'游戏',builtin:false},{name:'游戏',builtin:false}], [{name:'x'.repeat(41),builtin:false}], [{name:'游戏',builtin:false,icon:7}]]) {
+    assert.throws(() => validateBackupPayload({ ...base, categories }), /分类列表无效/, `should reject ${JSON.stringify(categories)}`);
+  }
+});
+
+test('version 1 payloads need no category list, and version 3 is unsupported', () => {
+  assert.equal(validateBackupPayload({format:BACKUP_FORMAT,version:1,exportedAt:iso,entries:[entry()]}).length, 1);
+  assert.throws(() => validateBackupPayload({format:BACKUP_FORMAT,version:3,exportedAt:iso,entries:[entry()],categories:[]}), /版本不受支持/);
+  assert.throws(() => validateBackupEnvelope(envelope({version:3})), /不受支持/);
+  assert.equal(validateBackupEnvelope(envelope({version:1})).version, 1);
+  assert.equal(validateBackupEnvelope(envelope()).version, 2);
+});

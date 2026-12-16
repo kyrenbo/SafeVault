@@ -5,7 +5,8 @@
 // 错误口令拒绝 → 正确口令解锁 → 新增记录 → 记录行语义结构（Epic E1）→
 // 详情面板密码显隐（Epic E2）→ 锁定后敏感状态清空 → typography token 生效 →
 // 分类/标签 → 备份全链路 → 桌面行为设置 → 密码健康检查（评分、规则清单、跳转、生成器修复）→
-// 分类外观与排序（默认外观、外观面板、真实鼠标拖拽、方向键、明暗两套主题的对比度）。
+// 分类外观与排序（默认外观、外观面板、真实鼠标拖拽、方向键、明暗两套主题的对比度）→
+// 修改主密码（对话框校验、改后新旧密码是否生效、锁定时清空）与备份携带分类列表（第 2 版、预览、恢复合并）。
 //
 // 设 E2E_SHOTS=<目录> 可在关键步骤额外保存截图（PNG）。
 //
@@ -447,6 +448,163 @@ async function main() {
     const afterLock = await ev(`({ rows: document.querySelectorAll('.entry-row').length, secrets: [...document.querySelectorAll('.secret')].map(s => s.textContent) })`);
     assert(afterLock.rows === 0 && afterLock.secrets.length === 0, '锁定后记录与密码明文全部清空', JSON.stringify(afterLock));
 
+    // --- 13. 修改主密码（1.3.2）与备份携带分类列表 ---
+    const NEW_MASTER = 'E2eMasterPass456!';
+    const unlockWith = async pw => { await ev(`(() => { const i = document.querySelector('.auth-form input[type=password]'); window.__set(i, ${JSON.stringify(pw)}); return 'ok'; })()`); await ev(`document.querySelector('.auth-form button.primary').click(); 'ok'`); };
+    const lockNow = async () => { await ev(`document.querySelector('.sidebar-bottom .nav-item').click(); 'ok'`); await waitFor(`document.querySelector('.auth-wrap')`, 5000, '锁定'); };
+    const pwInputs = `document.querySelectorAll('.modal .entry-form input')`;
+    const pwHint = `document.querySelector('.modal .pw-hint')?.textContent || ''`;
+    const pwSubmitDisabled = `document.querySelector('.modal .modal-actions .primary').disabled`;
+    const masterCard = `[...document.querySelectorAll('.backup-card')].find(c => c.querySelector('h2')?.textContent === '主密码')`;
+    const setPwFields = (current, next, confirmPw) => ev(`(() => { const i = ${pwInputs}; window.__set(i[0], ${JSON.stringify(current)}); window.__set(i[1], ${JSON.stringify(next)}); window.__set(i[2], ${JSON.stringify(confirmPw)}); return 'ok'; })()`);
+    const openPwDialog = async () => { await ev(`${masterCard}.scrollIntoView({ block: 'center' }); [...${masterCard}.querySelectorAll('button')].find(b => b.textContent === '修改主密码').click(); 'ok'`); await waitFor(`${pwInputs}.length === 3`, 5000, '修改主密码对话框'); };
+    const snapshotVault = () => ev(`(async () => ({ titles: (await window.safeVault.list()).map(e => e.title).sort(), cats: (await window.safeVault.categories()).map(c => c.name + ':' + c.icon + '/' + c.color) }))()`);
+    await unlockWith(MASTER);
+    await waitFor(`document.querySelector('.app-shell')`, 30000, '重新解锁');
+    const beforeChange = await snapshotVault();
+    await ev(nav('设置'));
+    await waitFor(`!!${masterCard}`, 5000, '设置页的主密码卡片');
+    await ev(`${masterCard}.scrollIntoView({ block: 'center' }); 'ok'`);
+    const themeTiles = await ev(`[...document.querySelectorAll('.theme-options label')].map(l => ({ text: l.textContent, h: Math.round(l.getBoundingClientRect().height), w: Math.round(l.querySelector('input').getBoundingClientRect().width) }))`);
+    assert(themeTiles.length === 3 && themeTiles.every(t => t.h <= 60 && t.w <= 30), '外观的三个选项各占一行，单选按钮保持正常大小', JSON.stringify(themeTiles));
+    await shot('settings-light-master');
+    await openPwDialog();
+    const emptyState = await ev(`({ inputs: ${pwInputs}.length, types: [...${pwInputs}].map(i => i.type), disabled: ${pwSubmitDisabled} })`);
+    assert(emptyState.inputs === 3 && emptyState.types.every(t => t === 'password') && emptyState.disabled, '修改主密码对话框有三个密码输入框，默认隐藏，未填写时不能提交', JSON.stringify(emptyState));
+    await ev(`document.querySelector('.modal .password-input button').click(); 'ok'`);
+    assert(await ev(`[...${pwInputs}].map(i => i.type).join()`) === 'text,text,text', '显隐按钮把三个输入框切换为明文');
+    await ev(`document.querySelector('.modal .password-input button').click(); 'ok'`);
+    // 当前主密码错误：明确拒绝，对话框不关，保险箱仍是解锁状态。
+    await setPwFields('WrongMaster!2026x', NEW_MASTER, NEW_MASTER);
+    await ev(`document.querySelector('.modal .modal-actions .primary').click(); 'ok'`);
+    await waitFor(`document.querySelector('.modal .entry-form .error')`, 20000, '当前主密码错误提示');
+    const wrongCurrent = await ev(`({ err: document.querySelector('.modal .entry-form .error').textContent, open: ${pwInputs}.length === 3, unlocked: !!document.querySelector('.app-shell') })`);
+    assert(wrongCurrent.err === '当前主密码不正确。' && wrongCurrent.open && wrongCurrent.unlocked, '当前主密码错误时明确拒绝，对话框保持打开，保险箱仍处于解锁状态', JSON.stringify(wrongCurrent));
+    // 实时提示：太短、与当前相同、容易被猜到、两次不一致。
+    await setPwFields(MASTER, 'short', 'short');
+    await waitUntil(`${pwHint}.includes('至少 12 个字符')`, 3000, '长度提示');
+    assert(await ev(pwSubmitDisabled && `!document.querySelector('.modal .entry-form .error')`), '新主密码太短时提示原因且不能提交，上一次提交的报错随输入变动清除');
+    await setPwFields(MASTER, MASTER, MASTER);
+    await waitUntil(`${pwHint}.includes('不能与当前主密码相同')`, 3000, '与当前相同的提示');
+    await setPwFields(MASTER, 'qwertyuiop123', 'qwertyuiop123');
+    await waitUntil(`${pwHint}.includes('常见或容易被猜到')`, 3000, '常见密码提示');
+    assert(await ev(pwSubmitDisabled), '键盘序列这类容易被猜到的新主密码被拦下');
+    await setPwFields(MASTER, NEW_MASTER, 'E2eMasterPass999!');
+    await waitUntil(`${pwHint}.includes('不一致')`, 3000, '两次不一致的提示');
+    assert(await ev(pwSubmitDisabled), '两次输入的新主密码不一致时不能提交');
+    await shot('pw-dialog-light');
+    ok('对话框实时提示太短、与当前相同、常见密码、两次不一致这四种情况');
+    // 正常修改。
+    await setPwFields(MASTER, NEW_MASTER, NEW_MASTER);
+    await waitUntil(`!${pwHint}`, 3000, '提示消失');
+    await ev(`document.querySelector('.modal .modal-actions .primary').click(); 'ok'`);
+    await waitFor(`[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('主密码已修改'))`, 20000, '修改成功提示');
+    assert(await ev(`${pwInputs}.length === 0 && !!document.querySelector('.app-shell')`), '修改成功后对话框关闭，保险箱保持解锁，不用重新输入');
+    assert(JSON.stringify(await snapshotVault()) === JSON.stringify(beforeChange), '修改主密码后，记录和分类（含外观）逐项不变', JSON.stringify({ beforeChange, afterChange: await snapshotVault() }));
+    // 新旧密码是否生效：旧的被拒，新的可以解锁。提示文字不应带通道包装。
+    await lockNow();
+    await unlockWith(MASTER);
+    await waitFor(`document.querySelector('.auth-form .error')`, 15000, '旧主密码被拒');
+    const oldRejected = await ev(`document.querySelector('.auth-form .error').textContent`);
+    assert(oldRejected === '主密码不正确。', '锁定后旧主密码不能再解锁，提示文字干净', oldRejected);
+    await unlockWith(NEW_MASTER);
+    await waitFor(`document.querySelector('.app-shell')`, 30000, '新主密码解锁');
+    ok('新主密码可以解锁');
+    // 锁定时，修改主密码的对话框和备份口令输入框都要清空。
+    await ev(nav('设置'));
+    await waitFor(`!!${masterCard}`, 5000, '设置页');
+    await openPwDialog();
+    await setPwFields('typed-secret-1', NEW_MASTER, NEW_MASTER);
+    await ev(`window.safeVault.lock(); 'ok'`);
+    await waitFor(`document.querySelector('.auth-wrap')`, 5000, '对话框打开时锁定');
+    assert(await ev(`document.querySelectorAll('.modal-backdrop').length === 0 && !document.body.textContent.includes('typed-secret-1')`), '锁定时修改主密码的对话框连同已输入的内容一起关闭');
+    await unlockWith(NEW_MASTER);
+    await waitFor(`document.querySelector('.app-shell')`, 30000, '解锁');
+    await ev(nav('设置'));
+    await waitFor(`document.querySelector('.backup-card input[placeholder="设置独立的备份口令"]')`, 5000, '设置页的备份卡片');
+    await ev(`window.__set(document.querySelector('.backup-card input[placeholder="设置独立的备份口令"]'), 'BackupPass!2026'); window.__set(document.querySelector('.backup-card input[placeholder="输入创建备份时使用的口令"]'), 'BackupPass!2026'); 'ok'`);
+    await ev(`window.safeVault.lock(); 'ok'`);
+    await waitFor(`document.querySelector('.auth-wrap')`, 5000, '设置页锁定');
+    await unlockWith(NEW_MASTER);
+    await waitFor(`document.querySelector('.app-shell')`, 30000, '解锁');
+    await ev(nav('设置'));
+    await waitFor(`document.querySelector('.backup-card input[placeholder="设置独立的备份口令"]')`, 5000, '设置页的备份卡片');
+    const cleared = await ev(`[...document.querySelectorAll('.backup-card input[type=password]')].map(i => i.placeholder + '=' + JSON.stringify(i.value))`);
+    assert(cleared.length === 2 && cleared.every(v => v.endsWith('=""')), '锁定后备份口令和恢复口令的输入框被清空', JSON.stringify(cleared));
+    // 可以再次修改：上一次用过的主密码已经作废，要用现在的主密码。
+    await openPwDialog();
+    await setPwFields(MASTER, 'AnotherMaster!789x', 'AnotherMaster!789x');
+    await ev(`document.querySelector('.modal .modal-actions .primary').click(); 'ok'`);
+    await waitFor(`document.querySelector('.modal .entry-form .error')?.textContent === '当前主密码不正确。'`, 20000, '更早用过的主密码被拒');
+    await setPwFields(NEW_MASTER, MASTER, MASTER);
+    await ev(`document.querySelector('.modal .modal-actions .primary').click(); 'ok'`);
+    await waitFor(`${pwInputs}.length === 0`, 20000, '再次修改成功');
+    ok('可以再次修改，且更早用过的主密码已经作废');
+    // 暗色主题下的对话框。
+    await ev(`document.querySelector('.top-actions button.avatar').click(); 'ok'`);
+    await sleep(300);
+    await openPwDialog();
+    await setPwFields('', 'short', '');
+    await ev(`document.querySelector('.modal .password-input button').click(); 'ok'`);
+    await waitUntil(`!!${pwHint}`, 3000, '暗色下的提示');
+    await shot('pw-dialog-dark');
+    await ev(`document.querySelector('.modal .icon-button').click(); 'ok'`);
+    await waitFor(`!document.querySelector('.modal-backdrop')`, 5000, '关闭对话框');
+    await ev(`document.querySelector('.top-actions button.avatar').click(); 'ok'`);
+    await sleep(300);
+    // 备份携带分类列表：建一个带外观的自建分类 → 导出 → 预览显示包含分类 → 删掉它 → 恢复后补建回来。
+    await ev(`window.safeVault.createCategory('E2E 分类甲').then(() => window.safeVault.setCategoryStyle('E2E 分类甲', { icon: 'gamepad', color: 'amber' }))`);
+    await ev(`window.__set(document.querySelector('.backup-card input[placeholder="设置独立的备份口令"]'), 'BackupPass!2026'); 'ok'`);
+    await ev(`[...document.querySelectorAll('.backup-actions button')].find(b => b.textContent.includes('导出加密备份')).click(); 'ok'`);
+    await waitFor(`[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('已导出'))`, 20000, '导出成功提示');
+    const backupV2 = JSON.parse(fs.readFileSync(backupFile, 'utf8'));
+    const backupRawV2 = fs.readFileSync(backupFile, 'utf8');
+    assert(backupV2.version === 2 && backupV2.entryCount === 4, '导出的备份是第 2 版，含 4 条记录', JSON.stringify({ v: backupV2.version, n: backupV2.entryCount }));
+    assert(!backupRawV2.includes('E2E 分类甲') && !backupRawV2.includes('网站'), '分类名称不以明文出现在备份里');
+    const previewBtn = `[...document.querySelectorAll('.backup-actions button')].find(b => b.textContent.includes('预览备份信息'))`;
+    // 导出刚提示成功时，按钮可能还没从“进行中”恢复，等它可用再点。
+    await waitUntil(`!${previewBtn}.disabled`, 8000, '预览按钮可用');
+    await ev(`${previewBtn}.click(); 'ok'`);
+    // 上一轮留下的预览信息会一直显示，所以要等到新的记录数出现，才算这一次预览完成。
+    await waitUntil(`document.querySelector('.backup-inspect')?.textContent.includes('记录数4')`, 8000, '第 2 版备份的预览');
+    const inspectV2 = await ev(`document.querySelector('.backup-inspect').textContent`);
+    assert(inspectV2.includes('分类列表') && inspectV2.includes('包含'), '预览显示这份备份包含分类列表', inspectV2);
+    await ev(`document.querySelector('.backup-inspect').scrollIntoView({ block: 'center' }); 'ok'`);
+    await shot('backup-inspect-v2');
+    await ev(`document.querySelector('.top-actions button.avatar').click(); 'ok'`);
+    await sleep(300);
+    await shot('backup-inspect-v2-dark');
+    await ev(`document.querySelector('.top-actions button.avatar').click(); 'ok'`);
+    await sleep(300);
+    await ev(`window.safeVault.deleteCategory('E2E 分类甲', '其他')`);
+    const catsBeforeRestore = await ev(`window.safeVault.categories().then(l => l.map(c => c.name).join())`);
+    await ev(`window.__set(document.querySelector('.backup-card input[placeholder="输入创建备份时使用的口令"]'), 'BackupPass!2026'); 'ok'`);
+    const restoreBtn = `[...document.querySelectorAll('.backup-card button')].find(b => b.textContent.includes('选择备份文件并恢复'))`;
+    await waitUntil(`!${restoreBtn}.disabled`, 8000, '恢复按钮可用');
+    await ev(`${restoreBtn}.click(); 'ok'`);
+    await waitUntil(`document.querySelector('.backup-card .error') || [...document.querySelectorAll('.toast')].some(t => t.textContent.includes('恢复成功'))`, 20000, '恢复结束');
+    const restoreOutcome = await ev(`({ err: document.querySelector('.backup-card .error')?.textContent || '', toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join('|') })`);
+    assert(restoreOutcome.toast.includes('恢复成功') && restoreOutcome.toast.includes('补建 1 个分类'), '恢复成功，提示里说明补建了 1 个分类', JSON.stringify(restoreOutcome));
+    const restoredCats = await ev(`window.safeVault.categories().then(l => l.map(c => c.name + ':' + c.icon + '/' + c.color))`);
+    assert(!catsBeforeRestore.includes('E2E 分类甲') && restoredCats.includes('E2E 分类甲:gamepad/amber'), '恢复后，备份里的自建分类带着图标和颜色回来了', JSON.stringify({ catsBeforeRestore, restoredCats }));
+    assert(restoredCats.includes('网站:server/pink'), '恢复不改动本地已有分类的外观', JSON.stringify(restoredCats));
+    assert(await ev(`window.safeVault.list().then(l => l.length)`) === 4, '恢复后记录数不变');
+    // --- 14. 提示条：锁定页上要能看到；前一条的消失计时器不能把后一条提前清掉 ---
+    await lockNow();
+    const lockToast = await ev(`document.querySelector('.toast')?.textContent || ''`);
+    assert(lockToast.includes('保险箱已锁定'), '锁定后，锁定页上显示锁定提示', lockToast);
+    // 第一条提示 3 秒后自动消失。在它消失前（约 2 秒时）解锁再锁定一次，第二条提示必须活满自己的 3 秒，
+    // 所以 3.6 秒时它应该还在：这时第一条的期限已过，第二条的期限（约 5 秒）还没到。
+    const toastT0 = Date.now();
+    await unlockWith(MASTER);
+    await waitFor(`document.querySelector('.app-shell')`, 30000, '解锁');
+    await sleep(Math.max(0, 2000 - (Date.now() - toastT0)));
+    await lockNow();
+    const secondToastAt = Date.now() - toastT0;
+    const secondToastShown = await ev(`document.querySelector('.toast')?.textContent || ''`);
+    await sleep(Math.max(0, 3600 - (Date.now() - toastT0)));
+    const keptToast = await ev(`document.querySelector('.toast')?.textContent || ''`);
+    assert(secondToastAt < 3000 && secondToastShown.includes('已锁定') && keptToast.includes('已锁定'), '后一条提示不会被前一条的计时器提前清掉', JSON.stringify({ secondToastAt, secondToastShown, keptToast }));
     ws.close();
   } finally {
     killApp();

@@ -212,4 +212,35 @@ function reorderCategories(db, key, order) {
   })();
 }
 
-module.exports = { DEFAULT_CATEGORIES, MAX_CATEGORIES, NAME_MAX, listCategories, createCategory, renameCategory, deleteCategory, setCategoryStyle, reorderCategories };
+// 只读分类列表，不播种、不回写（备份导出用）；从未写过时返回空数组。
+function readCategories(db, key) {
+  const read = readList(db, key);
+  return read ? read.list : [];
+}
+
+// 计算恢复备份后的分类列表（只计算，不写库）：
+// - 当前列表原样保留，外观和顺序都不变；
+// - 备份里有、当前没有的分类按名称补建，排在末尾，图标和颜色沿用备份里的，无法识别的用默认值；
+// - 记录引用了、合并后仍然没有的分类名也补建（第 1 版备份不带分类，靠这一步保证记录的分类都存在）。
+// 补建的一律是自定义分类：备份里的内置分类在当前保险箱里只可能因为被改名而对不上，补成内置会变成删不掉的副本。
+// 不受 MAX_CATEGORIES 约束：恢复不能因为分类太多而失败，之后新建分类时上限照常生效。
+function planCategoryRestore(current, incoming, entries) {
+  const list = current.map(c => ({ ...c }));
+  const names = new Set(list.map(c => c.name));
+  const add = (name, preset) => {
+    list.push({ name, builtin: false,
+      icon: preset && isKnown(ICONS, preset.icon) ? preset.icon : guessIcon(name),
+      color: preset && isKnown(COLORS, preset.color) ? preset.color : pickColor(list) });
+    names.add(name);
+  };
+  for (const c of incoming) if (!names.has(c.name)) add(c.name, c);
+  for (const e of entries) if (typeof e.category === "string" && e.category.trim() && !names.has(e.category)) add(e.category, undefined);
+  return list;
+}
+
+// 写入分类列表。供备份恢复在“替换记录”的同一个事务内调用。
+function writeCategories(db, key, list) {
+  writeList(db, key, list);
+}
+
+module.exports = { DEFAULT_CATEGORIES, MAX_CATEGORIES, NAME_MAX, listCategories, createCategory, renameCategory, deleteCategory, setCategoryStyle, reorderCategories, readCategories, planCategoryRestore, writeCategories };

@@ -1,6 +1,6 @@
 {
   "name": "safevault-desktop",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "private": true,
   "description": "纯本地加密密码保险箱桌面应用（自定义分类、标签、主题切换、数据库迁移）",
   "main": "electron/main.cjs",
@@ -41,7 +41,9 @@
     "files": [
       "dist/**",
       "electron/**",
-      "assets/**"
+      "assets/**",
+      "src/security/password-health.mjs",
+      "src/data/common-passwords.txt"
     ],
     "win": {
       "target": [

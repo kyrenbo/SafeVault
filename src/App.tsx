@@ -42,6 +42,9 @@ function App(){
  const [ui,setUi]=useState<{autoLockMinutes:number;minimizeToTray:boolean;globalShortcutEnabled:boolean;version:string;dataDir:string;shortcut:string}|null>(null);
  const [generatorLength,setGeneratorLength]=useState(20); const [generatorSymbols,setGeneratorSymbols]=useState(true); const [generated,setGenerated]=useState("");
  async function refresh(){const s=await window.safeVault.status();setStatus(s);if(s.unlocked){setEntries(await window.safeVault.list());setCats(await window.safeVault.categories());setBackupMeta(await window.safeVault.backupMeta());}setUi(await window.safeVault.uiSettings());}
+ const [pwDialog,setPwDialog]=useState(false);
+ // 提示条共用一个消失计时器：新提示出现时先取消上一个，否则前一条的计时器会把后一条提前清掉。
+ const toastTimer=useRef<number>();
  useEffect(()=>{refresh().catch(e=>setError(e.message));},[]);
  useEffect(()=>{
   const ping=()=>window.safeVault.activity();
@@ -50,11 +53,10 @@ function App(){
   window.addEventListener("wheel",ping,{passive:true});
   window.addEventListener("touchstart",ping,{passive:true});
   const unsubscribe=window.safeVault.onLocked(async info=>{
-   setEntries([]);setSelectedId(null);setShowForm(false);setEditing(null);setGenerated("");setShowPassword(false);setRuleFilter(null);
+   setEntries([]);setSelectedId(null);setShowForm(false);setEditing(null);setGenerated("");setShowPassword(false);setRuleFilter(null);setPwDialog(false);setBackupPassword("");setRestorePassword("");
    const s=await window.safeVault.status();setStatus(s);
    setTab("vault");
-   setToast(info.reason==="idle"?"因长时间无操作，保险箱已自动锁定":info.reason==="suspend"?"设备休眠，保险箱已自动锁定":"保险箱已锁定");
-   setTimeout(()=>setToast(""),3000);
+   notify(info.reason==="idle"?"因长时间无操作，保险箱已自动锁定":info.reason==="suspend"?"设备休眠，保险箱已自动锁定":"保险箱已锁定",3000);
   });
   return ()=>{window.removeEventListener("pointerdown",ping);window.removeEventListener("keydown",ping);window.removeEventListener("wheel",ping);window.removeEventListener("touchstart",ping);unsubscribe();};
  },[]);
@@ -69,10 +71,10 @@ function App(){
  },[theme]);
  async function submitAuth(e:React.FormEvent){e.preventDefault();setError("");setBusy(true);try{if(status?.exists)await window.safeVault.unlock(master);else{if(master!==confirm)throw new Error("两次输入的主密码不一致。");await window.safeVault.create(master);}setMaster("");setConfirm("");await refresh();}catch(e:any){setError(e.message||"操作失败");}finally{setBusy(false);}}
  async function lock(){await window.safeVault.lock();setEntries([]);await refresh();setTab("vault");}
- function notify(s:string){setToast(s);setTimeout(()=>setToast(""),2200);}
+ function notify(s:string,ms=2200){setToast(s);clearTimeout(toastTimer.current);toastTimer.current=window.setTimeout(()=>setToast(""),ms);}
  async function copy(s:string){await window.safeVault.copy(s);notify("已复制到剪贴板");}
  async function exportBackup(){setError("");setBackupBusy(true);try{const r=await window.safeVault.exportBackup(backupPassword);if(r.ok){notify(`加密备份已导出（${r.count} 条记录）`);setBackupMeta(await window.safeVault.backupMeta());}setBackupPassword("");}catch(e:any){setError(e.message||"备份导出失败");}finally{setBackupBusy(false);}}
- async function importBackup(){if(!window.confirm("恢复备份将替换当前密码库中的全部记录，建议先导出当前备份。确定继续吗？"))return;setError("");setBackupBusy(true);try{const r=await window.safeVault.importBackup(restorePassword);if(r.ok){setSelectedId(null);await refresh();notify(`备份恢复成功（${r.count} 条记录）`);}setRestorePassword("");}catch(e:any){setError(e.message||"备份恢复失败");}finally{setBackupBusy(false);}}
+ async function importBackup(){if(!window.confirm("恢复备份将替换当前密码库中的全部记录。已有的分类会保留，备份里缺少的分类会补建。建议先导出当前备份，确定继续吗？"))return;setError("");setBackupBusy(true);try{const r=await window.safeVault.importBackup(restorePassword);if(r.ok){setSelectedId(null);await refresh();notify(r.categoriesAdded?`备份恢复成功（${r.count} 条记录，补建 ${r.categoriesAdded} 个分类）`:`备份恢复成功（${r.count} 条记录）`);}setRestorePassword("");}catch(e:any){setError(e.message||"备份恢复失败");}finally{setBackupBusy(false);}}
  async function inspectBackup(){setError("");setInspectInfo(null);setBackupBusy(true);try{const r=await window.safeVault.backupInspect();if(!r.canceled)setInspectInfo(r);}catch(e:any){setError(e.message||"读取备份信息失败");}finally{setBackupBusy(false);}}
  async function applyUi(patch:Partial<{autoLockMinutes:number;minimizeToTray:boolean;globalShortcutEnabled:boolean}>){try{setUi(await window.safeVault.setUiSettings(patch));}catch(e:any){setError(e.message||"设置保存失败");}}
  async function save(v:Partial<Entry>){await window.safeVault.save(v);setShowForm(false);setEditing(null);await refresh();notify("保存成功");}
@@ -141,8 +143,10 @@ function App(){
  const selectedHits=selectedEntry?(health.perEntry[selectedEntry.id]||[]):[];
  // 管理页卡片的顺序：拖动中按 draftOrder，平时按保存的顺序；孤立分类排在最后，不参与排序。
  const categoryCounts=(draftOrder??savedCatOrder).concat(orphanCats).map(name=>({name,count:entries.filter(x=>x.category===name).length}));
+ // 提示条只定义这一处：锁定页和主界面都要显示它（例如自动锁定的原因）。
+ const toastNode=toast&&<div className="toast"><Check size={17}/>{toast}</div>;
  if(!status)return <div className="loading">正在启动 SafeVault…</div>;
- if(!status.unlocked)return <main className="auth-wrap"><div className="auth-card"><div className="brand-mark"><ShieldCheck size={30}/></div><div className="eyebrow">PRIVATE PASSWORD VAULT</div><h1>{status.exists?"欢迎回来":"创建你的安全保险箱"}</h1><p className="muted">{status.exists?"输入主密码以解锁本地密码库。":"设置一个强主密码。它是解密保险箱的唯一凭据。"}</p><form onSubmit={submitAuth} className="auth-form"><label>主密码<input autoFocus type="password" value={master} onChange={e=>setMaster(e.target.value)} placeholder="至少 12 个字符" minLength={12} required/></label>{!status.exists&&<label>确认主密码<input type="password" value={confirm} onChange={e=>setConfirm(e.target.value)} placeholder="再次输入主密码" required/></label>}{error&&<div className="error">{error}</div>}<button className="primary wide" disabled={busy}>{busy?"处理中…":status.exists?"解锁保险箱":"创建保险箱"}</button></form><div className="auth-foot"><LockKeyhole size={14}/> 本地加密 · 不上传服务器</div></div></main>;
+ if(!status.unlocked)return <><main className="auth-wrap"><div className="auth-card"><div className="brand-mark"><ShieldCheck size={30}/></div><div className="eyebrow">PRIVATE PASSWORD VAULT</div><h1>{status.exists?"欢迎回来":"创建你的安全保险箱"}</h1><p className="muted">{status.exists?"输入主密码以解锁本地密码库。":"设置一个强主密码。它是解密保险箱的唯一凭据。"}</p><form onSubmit={submitAuth} className="auth-form"><label>主密码<input autoFocus type="password" value={master} onChange={e=>setMaster(e.target.value)} placeholder="至少 12 个字符" minLength={12} required/></label>{!status.exists&&<label>确认主密码<input type="password" value={confirm} onChange={e=>setConfirm(e.target.value)} placeholder="再次输入主密码" required/></label>}{error&&<div className="error">{error}</div>}<button className="primary wide" disabled={busy}>{busy?"处理中…":status.exists?"解锁保险箱":"创建保险箱"}</button></form><div className="auth-foot"><LockKeyhole size={14}/> 本地加密 · 不上传服务器</div></div></main>{toastNode}</>;
  return <div className="app-shell">
   <aside className="sidebar"><div className="brand"><div className="brand-mark small"><ShieldCheck size={22}/></div><div><b>SafeVault</b><small>私人密码保险箱</small></div></div>
    <div className="side-label">工作空间</div><button className={`nav-item ${tab==="vault"?"active":""}`} onClick={()=>setTab("vault")}><FolderLock size={18}/>密码库<span className="nav-count">{entries.length}</span></button><button className={`nav-item ${tab==="categories"?"active":""}`} onClick={()=>setTab("categories")}><LayoutDashboard size={18}/>分类管理</button><button className={`nav-item ${tab==="generator"?"active":""}`} onClick={()=>setTab("generator")}><KeyRound size={18}/>密码生成器</button><button className={`nav-item ${tab==="security"?"active":""}`} onClick={()=>setTab("security")}><Activity size={18}/>安全检查</button><button className={`nav-item ${tab==="settings"?"active":""}`} onClick={()=>setTab("settings")}><Settings size={18}/>设置</button>
@@ -224,6 +228,7 @@ function App(){
      <div className="notice"><ShieldCheck size={19}/><div><b>分类说明</b><p>分类与记录同样加密存储。删除自定义分类时，其中的记录会迁移到你选择的目标分类；内置分类可重命名但不能删除，用于兜底。标签在编辑记录时添加。</p></div></div></>}
      {tab==="settings"&&<>
      <div className="page-heading"><div><div className="eyebrow">PREFERENCES & SECURITY</div><h1>设置</h1><p>查看 SafeVault 当前运行方式与本地安全信息。</p></div></div><div className="settings-list"><section><div className="settings-icon"><LockKeyhole/></div><div><b>本地保险箱</b><p>密码记录保存在本机 SQLite 数据库中，记录内容使用 AES-256-GCM 加密。</p></div><span className="setting-state">已启用</span></section><section><div className="settings-icon"><KeyRound/></div><div><b>主密码派生</b><p>使用 Argon2id 从主密码派生保险箱密钥。主密码不会被保存。</p></div><span className="setting-state">已启用</span></section><section><div className="settings-icon"><ShieldCheck/></div><div><b>网络与同步</b><p>当前版本不提供账号系统、云端存储或云同步，核心密码管理功能可离线使用。</p></div><span className="setting-state">纯本地</span></section><section><div className="settings-icon"><Activity/></div><div><b>自动锁定</b><p>{ui?(ui.autoLockMinutes===0?"自动锁定已关闭，仅在手动锁定或系统休眠时锁定。":`连续 ${ui.autoLockMinutes} 分钟没有键盘或鼠标操作时自动锁定；设备进入系统休眠时也会锁定。`):"连续 5 分钟没有键盘或鼠标操作时自动锁定；设备进入系统休眠时也会锁定。"}</p></div><span className="setting-state">{ui?(ui.autoLockMinutes===0?"已关闭":`${ui.autoLockMinutes} 分钟`):"5 分钟"}</span></section></div>
+      <div className="backup-card"><h2>主密码</h2><p>主密码用于解锁保险箱，不会被保存，也无法找回。修改后会用新主密码重新加密全部记录，已导出的备份不受影响。</p><div className="backup-actions"><button className="secondary" onClick={()=>setPwDialog(true)}>修改主密码</button></div></div>
 <div className="backup-card"><h2>外观</h2><p>选择界面主题；“跟随系统”会自动匹配 Windows 的深浅色模式，切换后立即生效并记住选择。</p><div className="theme-options"><label><input type="radio" name="sv-theme" checked={theme==="system"} onChange={()=>setTheme("system")}/>跟随系统</label><label><input type="radio" name="sv-theme" checked={theme==="light"} onChange={()=>setTheme("light")}/>明亮</label><label><input type="radio" name="sv-theme" checked={theme==="dark"} onChange={()=>setTheme("dark")}/>暗色</label></div></div>
 <div className="backup-card"><h2>桌面行为</h2><p>托盘常驻与锁定行为；设置保存在本机，不涉及敏感数据。</p>
 <label>无操作自动锁定<select className="ui-select" value={ui?.autoLockMinutes??5} disabled={!ui} onChange={e=>applyUi({autoLockMinutes:Number(e.target.value)})}><option value={1}>1 分钟</option><option value={5}>5 分钟（推荐）</option><option value={10}>10 分钟</option><option value={15}>15 分钟</option><option value={0}>永不（有风险）</option></select></label>
@@ -231,9 +236,9 @@ function App(){
 <label className="check-line"><input type="checkbox" checked={!!ui?.globalShortcutEnabled} disabled={!ui} onChange={e=>applyUi({globalShortcutEnabled:e.target.checked})}/>全局快捷键锁定（Ctrl+Alt+L）{ui&&ui.shortcut==="conflict"&&<span className="shortcut-warn">快捷键被其他程序占用</span>}</label>
 <div className="ui-meta"><span>版本 {ui?.version??"—"}</span><span>数据目录 {ui?.dataDir??"—"}</span></div></div>
      <div className="backup-card"><h2>加密备份与恢复</h2><p>备份使用独立口令通过 Argon2id 派生密钥，并以 AES-256-GCM 加密。备份口令不会保存，请务必妥善保管。</p><label>备份口令（至少 12 个字符）<input type="password" value={backupPassword} onChange={e=>setBackupPassword(e.target.value)} placeholder="设置独立的备份口令" minLength={12}/></label><div className="backup-actions"><button className="primary" disabled={backupBusy||backupPassword.length<12} onClick={exportBackup}>导出加密备份</button><button className="secondary" disabled={backupBusy} onClick={inspectBackup}>预览备份信息</button></div>
-      {inspectInfo&&<div className="backup-inspect"><div><small>格式</small><b>{inspectInfo.format} v{inspectInfo.version}</b></div><div><small>导出时间</small><b>{inspectInfo.exportedAt?new Date(inspectInfo.exportedAt).toLocaleString():"未知（旧版备份）"}</b></div><div><small>记录数</small><b>{inspectInfo.entryCount==null?"未知（旧版备份）":inspectInfo.entryCount}</b></div></div>}
+      {inspectInfo&&<div className="backup-inspect"><div><small>格式</small><b>{inspectInfo.format} v{inspectInfo.version}</b></div><div><small>导出时间</small><b>{inspectInfo.exportedAt?new Date(inspectInfo.exportedAt).toLocaleString():"未知（旧版备份）"}</b></div><div><small>记录数</small><b>{inspectInfo.entryCount==null?"未知（旧版备份）":inspectInfo.entryCount}</b></div><div><small>分类列表</small><b>{(inspectInfo.version??1)>=2?"包含":"不包含（旧版备份）"}</b></div></div>}
       <div className="backup-divider"/>
-      <label>恢复口令<input type="password" value={restorePassword} onChange={e=>setRestorePassword(e.target.value)} placeholder="输入创建备份时使用的口令"/></label><button className="secondary" disabled={backupBusy||restorePassword.length<12} onClick={importBackup}>选择备份文件并恢复</button>{error&&<div className="error">{error}</div>}<small>恢复会替换当前密码库中的全部记录；恢复前请先备份当前数据。备份文件可迁移到其他设备，恢复后的记录使用当前保险箱主密码重新加密。预览只读取文件头元数据，不会解密内容。</small>
+      <label>恢复口令<input type="password" value={restorePassword} onChange={e=>setRestorePassword(e.target.value)} placeholder="输入创建备份时使用的口令"/></label><button className="secondary" disabled={backupBusy||restorePassword.length<12} onClick={importBackup}>选择备份文件并恢复</button>{error&&<div className="error">{error}</div>}<small>恢复会替换当前密码库中的全部记录；已有的分类会保留，备份里缺少的分类会补建。恢复前请先备份当前数据。备份文件可迁移到其他设备，恢复后的记录使用当前保险箱主密码重新加密。预览只读取文件头元数据，不会解密内容。</small>
       {backupMeta&&!!backupMeta.history?.length&&<div className="backup-history"><small>最近导出</small>{backupMeta.history.map((h,i)=><div key={i} className="backup-history-item"><b>{h.file.split(/[\\/]/).pop()}</b><span>{new Date(h.exportedAt).toLocaleString()} · {h.count} 条</span></div>)}</div>}</div>
      <div className="notice"><ShieldAlert size={19}/><div><b>安全提醒</b><p>请妥善保管主密码。忘记主密码时，当前版本没有密码找回或万能解锁机制；请定期创建加密备份，并妥善保管备份口令。复制的内容会在 30 秒后尝试自动清理。</p></div></div></>}
     {tab==="security"&&<SecurityPage health={health} entries={entries} onOpenEntry={jumpTo} onOpenRule={openRule}/>}
@@ -242,7 +247,21 @@ function App(){
   {showForm&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setShowForm(false)}}><div className="modal"><div className="modal-head"><div><h2>{editing?"编辑密码":"添加密码"}</h2><p>记录会在本地加密后保存。</p></div><button className="icon-button" onClick={()=>setShowForm(false)}><X/></button></div>
    <EntryForm initial={editing} categories={cats} onSave={save} onCancel={()=>setShowForm(false)}/></div></div>}
   {deletingCat&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setDeletingCat(null)}}><div className="modal"><div className="modal-head"><div><h2>删除分类「{deletingCat.name}」</h2><p>删除不可撤销。该分类下的记录会迁移到目标分类。</p></div><button className="icon-button" onClick={()=>setDeletingCat(null)}><X/></button></div><div className="entry-form"><label>迁移记录到<select value={deleteMoveTo} onChange={e=>setDeleteMoveTo(e.target.value)}>{cats.filter(c=>c.name!==deletingCat.name).map(c=><option key={c.name}>{c.name}</option>)}</select></label>{error&&<div className="error">{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={()=>setDeletingCat(null)}>取消</button><button type="button" className="secondary danger" onClick={doDeleteCat}><Trash2 size={15}/>删除并迁移</button></div></div></div></div>}
-  {toast&&<div className="toast"><Check size={17}/>{toast}</div>}
+   {pwDialog&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setPwDialog(false)}}>
+<div className="modal">
+<div className="modal-head">
+<div>
+<h2>修改主密码</h2>
+<p>需要验证当前主密码，修改后立即生效。</p>
+</div>
+<button className="icon-button" onClick={()=>setPwDialog(false)}>
+<X/>
+</button>
+</div>
+<MasterPasswordDialog onDone={()=>{setPwDialog(false);notify("主密码已修改");}} onCancel={()=>setPwDialog(false)}/>
+</div>
+</div>}
+  {toastNode}
  </div>
 }
 function EntryForm({initial,categories,onSave,onCancel}:{initial:Entry|null;categories:Category[];onSave:(v:Partial<Entry>)=>void;onCancel:()=>void}){
@@ -313,5 +332,22 @@ function CategoryStylePanel({category,onPick,onDone}:{category:Category;onPick:(
   <div className="style-row"><small>颜色</small><div className="color-grid">{categoryStyle.colors.map(c=><button type="button" key={c} data-color={c} title={c} aria-label={`颜色 ${c}`} aria-pressed={category.color===c} style={catVars(c as CategoryColor)} onClick={()=>onPick(category.name,{color:c as CategoryColor})}/>)}</div></div>
   <div className="style-actions"><span>点选即生效</span><button type="button" className="secondary" onClick={onDone}>完成</button></div>
  </div>;
+}
+// 修改主密码：当前、新、确认三个输入。蒙着眼输新主密码容易把自己锁在外面，所以带显隐按钮。
+// 这里的实时提示只是界面上的提醒，最终以主进程的校验为准。
+function MasterPasswordDialog({onDone,onCancel}:{onDone:()=>void;onCancel:()=>void}){
+ const [current,setCurrent]=useState(""); const [next,setNext]=useState(""); const [confirmPw,setConfirmPw]=useState("");
+ const [visible,setVisible]=useState(false); const [err,setErr]=useState(""); const [busy,setBusy]=useState(false);
+ const weakNext=useMemo(()=>next?checkPassword(next,{commonPasswords:COMMON_PASSWORDS}).includes("common"):false,[next]);
+ const problem=next.length<12?"新主密码至少需要 12 个字符":weakNext?"新主密码属于常见或容易被猜到的密码，请换一个":next===current?"新主密码不能与当前主密码相同":next!==confirmPw?"两次输入的新主密码不一致":"";
+ const submit=async(e:React.FormEvent)=>{e.preventDefault();if(!current||problem||busy)return;setErr("");setBusy(true);try{await window.safeVault.changeMasterPassword(current,next);onDone();}catch(e:any){setErr(e.message||"修改失败，请重试");}finally{setBusy(false);}};
+ return <form className="entry-form" onSubmit={submit}>
+  <label>当前主密码<input autoFocus type={visible?"text":"password"} value={current} onChange={e=>{setErr("");setCurrent(e.target.value);}} autoComplete="off" placeholder="输入现在使用的主密码"/></label>
+  <label>新主密码<div className="password-input"><input type={visible?"text":"password"} value={next} onChange={e=>{setErr("");setNext(e.target.value);}} autoComplete="new-password" placeholder="至少 12 个字符"/><button type="button" title={visible?"隐藏密码":"显示密码"} onClick={()=>setVisible(!visible)}>{visible?<EyeOff size={17}/>:<Eye size={17}/>}</button></div></label>
+  <label>确认新主密码<input type={visible?"text":"password"} value={confirmPw} onChange={e=>{setErr("");setConfirmPw(e.target.value);}} autoComplete="new-password" placeholder="再输入一次新主密码"/></label>
+  {next&&problem&&<div className="pw-hint warn"><ShieldAlert size={14}/>{problem}</div>}
+  <p className="form-note">主密码无法找回，请记牢新主密码。修改立即生效，已导出的备份文件不受影响，仍用各自的备份口令。</p>
+  {err&&<div className="error">{err}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={onCancel}>取消</button><button className="primary" disabled={!current||!!problem||busy}>{busy?"正在修改…":"确认修改"}</button></div>
+ </form>;
 }
 export default App;

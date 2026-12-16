@@ -6,12 +6,13 @@ declare global {
       activity:()=>void;
       onLocked:(callback:(info:{reason:string})=>void)=>()=>void;
       create:(p:string)=>Promise<any>; unlock:(p:string)=>Promise<any>; lock:()=>Promise<any>;
+      changeMasterPassword:(currentPassword:string,newPassword:string)=>Promise<{ok?:boolean}>;
       list:()=>Promise<Entry[]>; save:(v:Partial<Entry>)=>Promise<any>; remove:(id:string)=>Promise<any>;
       categories:()=>Promise<Category[]>; createCategory:(name:string)=>Promise<any>;
       renameCategory:(oldName:string,newName:string)=>Promise<any>; deleteCategory:(name:string,moveTo:string)=>Promise<any>;
       setCategoryStyle:(name:string,patch:{icon?:CategoryIcon;color?:CategoryColor})=>Promise<any>; reorderCategories:(order:string[])=>Promise<any>;
       generate:(o:{length:number;symbols:boolean})=>Promise<string>; copy:(s:string)=>Promise<any>;
-      exportBackup:(p:string)=>Promise<{ok?:boolean;canceled?:boolean;count?:number}>; importBackup:(p:string)=>Promise<{ok?:boolean;canceled?:boolean;count?:number}>;
+      exportBackup:(p:string)=>Promise<{ok?:boolean;canceled?:boolean;count?:number}>; importBackup:(p:string)=>Promise<{ok?:boolean;canceled?:boolean;count?:number;categoriesAdded?:number}>;
       backupInspect:()=>Promise<{canceled?:boolean;format?:string;version?:number;exportedAt?:string|null;entryCount?:number|null;file?:string}>; backupMeta:()=>Promise<{lastBackupAt?:string|null;history?:{file:string;count:number;exportedAt:string}[]}>;
       uiSettings:()=>Promise<{autoLockMinutes:number;minimizeToTray:boolean;globalShortcutEnabled:boolean;version:string;dataDir:string;shortcut:string}>; setUiSettings:(p:{autoLockMinutes?:number;minimizeToTray?:boolean;globalShortcutEnabled?:boolean})=>Promise<{autoLockMinutes:number;minimizeToTray:boolean;globalShortcutEnabled:boolean;version:string;dataDir:string;shortcut:string}>;
     }

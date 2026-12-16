@@ -3,12 +3,12 @@ const { loadUiSettings, saveUiSettings } = require("./ui-settings.cjs");
 const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
-const argon2 = require("argon2");
 const { openDatabase } = require("./db-safety.cjs");
 const { encryptObject: encryptWithKey, decryptObject: decryptWithKey } = require("./vault-crypto.cjs");
 const { listCategories, createCategory, renameCategory, deleteCategory, setCategoryStyle, reorderCategories } = require("./categories.cjs");
 const { writeBackupFile, inspectBackupFile, restoreBackupFile } = require("./backup.cjs");
 const { listEntries, saveEntry } = require("./entries.cjs");
+const { deriveMasterKey, verifierOf, changeMasterPassword } = require("./vault-password.cjs");
 
 // 测试隔离：设置了 SAFEVAULT_DATA_DIR 时，数据库与桌面偏好等全部随 userData 一起进临时目录。
 if (process.env.SAFEVAULT_DATA_DIR) app.setPath("userData", process.env.SAFEVAULT_DATA_DIR);
@@ -35,12 +35,9 @@ async function createVault(masterPassword) {
   if (db.prepare("SELECT value FROM meta WHERE key='salt'").get()) throw new Error("保险箱已存在。");
   if (typeof masterPassword !== "string" || masterPassword.length < 12) throw new Error("主密码至少需要 12 个字符。");
   const salt = crypto.randomBytes(16);
-  vaultKey = await argon2.hash(masterPassword, {
-    type: argon2.argon2id, salt, hashLength:32, raw:true,
-    timeCost:3, memoryCost:65536, parallelism:1
-  });
+  vaultKey = await deriveMasterKey(masterPassword, salt);
   recordActivity();
-  const verifier = crypto.createHmac("sha256", vaultKey).update("SafeVault vault verifier v1").digest("hex");
+  const verifier = verifierOf(vaultKey);
   const tx = db.transaction(() => {
     db.prepare("INSERT INTO meta(key,value) VALUES('salt',?)").run(b64(salt));
     db.prepare("INSERT INTO meta(key,value) VALUES('verifier',?)").run(verifier);
@@ -53,12 +50,8 @@ async function unlockVault(masterPassword) {
   const saltRow = db.prepare("SELECT value FROM meta WHERE key='salt'").get();
   const verifierRow = db.prepare("SELECT value FROM meta WHERE key='verifier'").get();
   if (!saltRow || !verifierRow) throw new Error("尚未创建保险箱。");
-  const candidate = await argon2.hash(masterPassword, {
-    type: argon2.argon2id, salt:from64(saltRow.value), hashLength:32, raw:true,
-    timeCost:3, memoryCost:65536, parallelism:1
-  });
-  const verifier = crypto.createHmac("sha256", candidate).update("SafeVault vault verifier v1").digest("hex");
-  if (!crypto.timingSafeEqual(Buffer.from(verifier), Buffer.from(verifierRow.value))) throw new Error("主密码不正确。");
+  const candidate = await deriveMasterKey(masterPassword, from64(saltRow.value));
+  if (!crypto.timingSafeEqual(Buffer.from(verifierOf(candidate)), Buffer.from(verifierRow.value))) { candidate.fill(0); throw new Error("主密码不正确。"); }
   vaultKey = candidate;
   recordActivity();
   updateTrayTooltip();
@@ -169,7 +162,9 @@ async function importEncryptedBackup(password) {
   if (r.canceled || !r.filePaths?.[0]) return { canceled: true };
   requireUnlocked();
   // 原子替换：删除、插入与事务内完整性检查任一步失败都会回滚，原记录保持不变（见 db-safety.cjs）。
-  return restoreBackupFile(db, vaultKey, password, r.filePaths[0]);
+  // 派生备份密钥期间保险箱可能被锁定或主密码被修改：提交前确认密钥没变，避免用旧密钥写入记录。
+  const key = vaultKey;
+  return restoreBackupFile(db, key, password, r.filePaths[0], () => { if (vaultKey !== key) throw new Error("保险箱状态已变化，请重新选择备份文件。"); });
 }
 // 预览与恢复共用同一文件选择；预览不解密、不需要备份口令，只读封套元数据。
 async function inspectBackup() {
@@ -184,6 +179,22 @@ function getBackupMeta() {
   return row ? decryptObject("backup-meta", row) : { lastBackupAt: null, history: [] };
 }
 
+// 修改主密码时判定新主密码是否属于常见或可猜测的密码。主进程与界面用同一份规则模块和常见密码字典
+// （二者随安装包一起打包，见 package.json 的 build.files）。加载失败时不缓存，下次调用会重试。
+let weakCheckerPromise = null;
+function loadWeakChecker() {
+  if (!weakCheckerPromise) {
+    weakCheckerPromise = (async () => {
+      const [{ checkPassword, parsePasswordList }, text] = await Promise.all([
+        import("../src/security/password-health.mjs"),
+        fs.promises.readFile(path.join(__dirname, "..", "src", "data", "common-passwords.txt"), "utf8")
+      ]);
+      const commonPasswords = parsePasswordList(text);
+      return password => checkPassword(password, { commonPasswords }).includes("common");
+    })().catch(error => { weakCheckerPromise = null; throw error; });
+  }
+  return weakCheckerPromise;
+}
 function createWindow() {
   win = new BrowserWindow({ width:1280, height:820, minWidth:900, minHeight:650,
     backgroundColor:"#0b1220", title:"SafeVault", icon:path.join(__dirname,"..","assets","icon.png"),
@@ -210,6 +221,17 @@ app.whenReady().then(() => {
   ipcMain.handle("vault:create", (_,p) => createVault(p));
   ipcMain.handle("vault:unlock", (_,p) => unlockVault(p));
   ipcMain.handle("vault:lock", () => lockVault("manual"));
+  ipcMain.handle("vault:change-password", async (_, currentPassword, newPassword) => {
+    requireUnlocked();
+    const isWeak = await loadWeakChecker();
+    requireUnlocked();
+    // guard：派生密钥期间如果保险箱被锁定，提交前取消修改（此时数据库尚未改动）。
+    const { key } = await changeMasterPassword(db, { currentPassword, newPassword, isWeak, guard: requireUnlocked });
+    const previous = vaultKey;
+    vaultKey = key;
+    if (previous) previous.fill(0);
+    return { ok: true };
+  });
   ipcMain.handle("entries:list", () => { requireUnlocked(); return listEntries(db, vaultKey); });
   ipcMain.handle("entries:save", (_,v) => { requireUnlocked(); return saveEntry(db, vaultKey, v); });
   ipcMain.handle("entries:delete", (_,id) => deleteEntry(id));

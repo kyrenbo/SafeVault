@@ -34,7 +34,7 @@ test('export → inspect → restore round-trip with real argon2 and files', asy
 
   const meta = inspectBackupFile(ctx.file);
   assert.equal(meta.format, 'SAFEVAULT_BACKUP');
-  assert.equal(meta.version, 1);
+  assert.equal(meta.version, 2);
   assert.equal(meta.entryCount, 2);
   assert.ok(/^\d{4}-\d{2}-\d{2}T/.test(meta.exportedAt));
   // 备份口令不出现在文件中；封套只含元数据与密文。
@@ -98,12 +98,12 @@ test('envelope metadata fields are validated', async () => {
   ctx.db.close();
 });
 
-test('old v1 envelope without metadata still restores', async () => {
+test('envelope without the optional metadata still restores', async () => {
   const ctx = setup();
   addEntry(ctx, 'e1');
   await writeBackupFile(ctx.db, ctx.key, PW, ctx.file);
   const env = JSON.parse(fs.readFileSync(ctx.file, 'utf8'));
-  delete env.exportedAt; delete env.entryCount; // 1.0.x 旧封套
+  delete env.exportedAt; delete env.entryCount; // 1.1.1 之前写入的封套没有这两个字段
   fs.writeFileSync(ctx.file, JSON.stringify(env));
   const meta = inspectBackupFile(ctx.file);
   assert.equal(meta.entryCount, null);

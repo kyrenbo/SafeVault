@@ -176,3 +176,9 @@ button.stat-card:hover{border-color:var(--c-border-accent)}
 .color-grid button[aria-pressed="true"]{box-shadow:0 0 0 2px var(--c-text-2)}
 .style-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .style-actions>span{font-size:var(--font-xs);color:var(--c-text-muted)}
+.form-note{font-size:var(--font-xs);color:var(--c-text-muted);line-height:1.6;margin:2px 0 0}
+/* 备份预览从三格增加到四格（多了“分类列表”），改为按宽度自适应的列数 */
+.backup-inspect{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
+/* 卡片里“输入框占满整行”的规则会连主题选项里的单选按钮一起撑开，把文字挤成一个字一行；这里让它们恢复原样 */
+.theme-options label{flex-direction:row;white-space:nowrap}
+.theme-options input{width:auto;height:auto;margin:0;flex:none}

@@ -1,7 +1,12 @@
+// 备份格式版本：第 1 版只有记录；第 2 版（1.3.2 起）是记录加分类列表（名称、是否内置、图标、颜色）。
+// 新版本两种都能恢复；1.3.1 及更早的版本打不开第 2 版备份。
 const BACKUP_FORMAT = "SAFEVAULT_BACKUP";
-const BACKUP_VERSION = 1;
+const BACKUP_VERSION = 2;
+const SUPPORTED_VERSIONS = Object.freeze([1, 2]);
 const BACKUP_KDF = Object.freeze({ name:"argon2id", timeCost:3, memoryCost:65536, parallelism:1, hashLength:32 });
 const MAX_ENTRIES = 10000;
+// 分类列表在恢复合并后可能超过应用内新建分类的上限（恢复不因分类多而失败），所以这里给宽松的上限。
+const MAX_BACKUP_CATEGORIES = 200;
 const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
 const MAX_BACKUP_PLAINTEXT_BYTES = 36 * 1024 * 1024;
 
@@ -20,11 +25,27 @@ function isValidIsoDate(value) {
   return typeof value === "string" && value.length <= 40 && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
 }
 
+function validateCategories(categories) {
+  if (!Array.isArray(categories) || categories.length > MAX_BACKUP_CATEGORIES) throw new Error("备份分类列表无效。");
+  const names = new Set();
+  for (const c of categories) {
+    if (!c || typeof c !== "object" || Array.isArray(c) || typeof c.name !== "string" || !c.name.trim() || c.name.trim() !== c.name || c.name.length > 40 ||
+        names.has(c.name) || typeof c.builtin !== "boolean") {
+      throw new Error("备份分类列表无效。");
+    }
+    names.add(c.name);
+    // 图标和颜色只校验类型：无法识别的 id 在恢复时用默认值顶替，不因此拒绝整个备份。
+    if ((c.icon !== undefined && typeof c.icon !== "string") || (c.color !== undefined && typeof c.color !== "string")) throw new Error("备份分类列表无效。");
+  }
+}
+
 function validateBackupPayload(payload) {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload) || payload.format !== BACKUP_FORMAT || payload.version !== BACKUP_VERSION || !Array.isArray(payload.entries) || !isValidIsoDate(payload.exportedAt)) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload) || payload.format !== BACKUP_FORMAT || !SUPPORTED_VERSIONS.includes(payload.version) || !Array.isArray(payload.entries) || !isValidIsoDate(payload.exportedAt)) {
     throw new Error("备份格式不正确或版本不受支持。");
   }
   if (payload.entries.length > MAX_ENTRIES) throw new Error("备份记录数量超出允许范围。");
+  // 第 2 版起必须带分类列表；第 1 版没有这个字段。
+  if (payload.version >= 2) validateCategories(payload.categories);
   const ids = new Set();
   for (const entry of payload.entries) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry) || typeof entry.id !== "string" || !entry.id || entry.id.length > 128 || ids.has(entry.id)) {
@@ -49,7 +70,7 @@ function validateBackupPayload(payload) {
 }
 
 function validateBackupEnvelope(envelope) {
-  if (!envelope || typeof envelope !== "object" || Array.isArray(envelope) || envelope.format !== BACKUP_FORMAT || envelope.version !== BACKUP_VERSION ||
+  if (!envelope || typeof envelope !== "object" || Array.isArray(envelope) || envelope.format !== BACKUP_FORMAT || !SUPPORTED_VERSIONS.includes(envelope.version) ||
       !envelope.kdf || Object.keys(BACKUP_KDF).some(key => envelope.kdf[key] !== BACKUP_KDF[key])) {
     throw new Error("备份格式或加密参数不受支持。");
   }
@@ -65,7 +86,7 @@ function validateBackupEnvelope(envelope) {
   }
   const ciphertext = Buffer.from(envelope.ciphertext, "base64");
   if (ciphertext.toString("base64") !== envelope.ciphertext || ciphertext.length > MAX_BACKUP_BYTES) throw new Error("备份密文长度或编码无效。");
-  return { salt, nonce, tag, ciphertext };
+  return { salt, nonce, tag, ciphertext, version: envelope.version };
 }
 
-module.exports = { BACKUP_FORMAT, BACKUP_VERSION, BACKUP_KDF, MAX_ENTRIES, MAX_BACKUP_BYTES, MAX_BACKUP_PLAINTEXT_BYTES, decodeBase64Exact, validateBackupPayload, validateBackupEnvelope };
+module.exports = { BACKUP_FORMAT, BACKUP_VERSION, SUPPORTED_VERSIONS, BACKUP_KDF, MAX_ENTRIES, MAX_BACKUP_CATEGORIES, MAX_BACKUP_BYTES, MAX_BACKUP_PLAINTEXT_BYTES, decodeBase64Exact, validateBackupPayload, validateBackupEnvelope };
