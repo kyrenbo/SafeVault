@@ -9,6 +9,7 @@ declare global {
       list:()=>Promise<Entry[]>; save:(v:Partial<Entry>)=>Promise<any>; remove:(id:string)=>Promise<any>;
       categories:()=>Promise<Category[]>; createCategory:(name:string)=>Promise<any>;
       renameCategory:(oldName:string,newName:string)=>Promise<any>; deleteCategory:(name:string,moveTo:string)=>Promise<any>;
+      setCategoryStyle:(name:string,patch:{icon?:CategoryIcon;color?:CategoryColor})=>Promise<any>; reorderCategories:(order:string[])=>Promise<any>;
       generate:(o:{length:number;symbols:boolean})=>Promise<string>; copy:(s:string)=>Promise<any>;
       exportBackup:(p:string)=>Promise<{ok?:boolean;canceled?:boolean;count?:number}>; importBackup:(p:string)=>Promise<{ok?:boolean;canceled?:boolean;count?:number}>;
       backupInspect:()=>Promise<{canceled?:boolean;format?:string;version?:number;exportedAt?:string|null;entryCount?:number|null;file?:string}>; backupMeta:()=>Promise<{lastBackupAt?:string|null;history?:{file:string;count:number;exportedAt:string}[]}>;
@@ -16,5 +17,8 @@ declare global {
     }
   }
   interface Entry { id:string; title:string; username:string; password:string; url:string; category:string; notes:string; favorite:boolean; tags?:string[]; createdAt:string; updatedAt:string; passwordChangedAt?:number; }
-  interface Category { name:string; builtin:boolean; }
+  // 图标和颜色的可选值与 electron/category-style.json 一一对应。
+  type CategoryIcon="globe"|"mail"|"users"|"briefcase"|"credit-card"|"folder-open"|"key-round"|"server"|"cloud"|"code"|"smartphone"|"gamepad"|"shopping-cart"|"home"|"wifi"|"car"|"plane"|"heart"|"graduation-cap"|"music"|"film"|"book-open"|"building2"|"tag";
+  type CategoryColor="grey"|"green"|"teal"|"sky"|"blue"|"indigo"|"purple"|"pink"|"orange"|"amber";
+  interface Category { name:string; builtin:boolean; icon:CategoryIcon; color:CategoryColor; }
 }

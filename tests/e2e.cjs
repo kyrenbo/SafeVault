@@ -4,7 +4,8 @@
 // 覆盖：启动（隔离数据目录）→ 创建保险箱 → 数据库加密落盘检查 → 锁定 →
 // 错误口令拒绝 → 正确口令解锁 → 新增记录 → 记录行语义结构（Epic E1）→
 // 详情面板密码显隐（Epic E2）→ 锁定后敏感状态清空 → typography token 生效 →
-// 分类/标签 → 备份全链路 → 桌面行为设置 → 密码健康检查（评分、规则清单、跳转、生成器修复）。
+// 分类/标签 → 备份全链路 → 桌面行为设置 → 密码健康检查（评分、规则清单、跳转、生成器修复）→
+// 分类外观与排序（默认外观、外观面板、真实鼠标拖拽、方向键、明暗两套主题的对比度）。
 //
 // 设 E2E_SHOTS=<目录> 可在关键步骤额外保存截图（PNG）。
 //
@@ -328,6 +329,90 @@ async function main() {
     const statFlagged = await ev(`[...document.querySelectorAll('.stat-card')].find(c=>c.textContent.includes('安全状态')).textContent`);
     assert(statFlagged.includes('需关注') && statFlagged.includes('2 条记录待处理'), '密码库的安全状态卡显示待处理记录数', statFlagged);
 
+    // --- 12. 分类增强（1.3.1）：默认外观、外观面板、拖拽与方向键排序、对比度 ---
+    // 把任意 CSS 颜色（含 var()）解析成 rgb()，用来比较和计算对比度。
+    await ev(`window.__rgb = c => { const d = document.createElement('div'); d.style.color = c; document.body.appendChild(d); const v = getComputedStyle(d).color; d.remove(); return v; }; 'ok'`);
+    // 等一个异步条件成立。waitFor 外面包了 !!()，对 Promise 恒为真，不能用来等 IPC 的结果。
+    const waitUntil = async (expr, timeout, label) => { const t0 = Date.now(); for (;;) { if (await ev(expr)) return; if (Date.now() - t0 > timeout) throw new Error('timeout: ' + label); await sleep(200); } };
+    const rgbOf = v => ev(`window.__rgb(${JSON.stringify(v)})`);
+    // 每个分类色取“深字色对浅底色”和“深字色对页面底色”两个对比度里较小的那个。
+    const catContrast = () => ev(`(() => { const lum = rgb => rgb.slice(4, -1).split(',').map(Number).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0); const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }; const page = window.__rgb('var(--c-page)'); return ['grey', 'green', 'teal', 'sky', 'blue', 'indigo', 'purple', 'pink', 'orange', 'amber'].map(id => { const soft = window.__rgb('var(--cat-' + id + '-soft)'), strong = window.__rgb('var(--cat-' + id + '-strong)'); return { id, min: Math.min(ratio(strong, soft), ratio(strong, page)) }; }); })()`);
+    const lightContrast = await catContrast();
+    assert(lightContrast.every(c => c.min >= 4.5), '明亮主题下 10 个分类色的对比度都不低于 4.5:1', JSON.stringify(lightContrast));
+    await ev(nav('分类管理'));
+    await waitFor(`document.querySelector('[data-cat-card]')`, 5000, '分类管理页卡片');
+    const catView = await ev(`(() => { const tile = n => [...document.querySelectorAll('[data-cat-card]')].find(c => c.dataset.catCard === n).querySelector('.cat-logo'); const expected = { '网站': 'blue', '邮箱': 'teal', '社交': 'purple', '工作': 'orange', '金融': 'green', '其他': 'grey' }; return { names: [...document.querySelectorAll('[data-cat-card]')].map(c => c.dataset.catCard), grips: document.querySelectorAll('.cat-grip').length, styles: [...document.querySelectorAll('[data-cat-card] .cat-logo')].map(t => getComputedStyle(t).backgroundColor), matched: Object.entries(expected).map(([n, c]) => getComputedStyle(tile(n)).backgroundColor === window.__rgb('var(--cat-' + c + '-soft)')) }; })()`);
+    assert(catView.names.join() === '网站,邮箱,社交,工作,金融,其他' && catView.grips === 6, '六个内置分类各带拖拽把手，顺序为默认顺序', JSON.stringify(catView));
+    assert(catView.matched.every(Boolean) && new Set(catView.styles).size === 6, '内置分类按设计表着色，六个颜色各不相同', JSON.stringify(catView));
+    await ev(`[...document.querySelectorAll('[data-cat-card]')].find(c => c.dataset.catCard === '网站').querySelector('[title="外观"]').click(); 'ok'`);
+    await waitFor(`document.querySelector('.category-style-panel')`, 5000, '外观面板');
+    // 图标 id 和图标库生成的类名大部分相同，只有这三个不同：gamepad → Gamepad2，home → House（Home 是它的别名），building2 → Building2。
+    const panel = await ev(`(() => { const p = document.querySelector('.category-style-panel'); const cls = { gamepad: 'gamepad2', home: 'house', building2: 'building2' }; const icons = [...p.querySelectorAll('.icon-grid button[data-icon]')].map(b => { const c = b.querySelector('svg')?.getAttribute('class') || ''; return { id: b.dataset.icon, cls: c, ok: (' ' + c + ' ').includes(' lucide-' + (cls[b.dataset.icon] || b.dataset.icon) + ' ') }; }); return { icons, colors: p.querySelectorAll('.color-grid button[data-color]').length, pressed: [...p.querySelectorAll('[aria-pressed="true"]')].map(b => b.dataset.icon || b.dataset.color) }; })()`);
+    assert(panel.icons.length === 24 && panel.icons.every(i => i.ok), '外观面板列出 24 个图标，每个 id 都对应正确的图标组件', JSON.stringify(panel.icons.filter(i => !i.ok)));
+    assert(panel.colors === 10 && panel.pressed.join() === 'globe,blue', '外观面板列出 10 个颜色，当前选中的是「网站」的外观', JSON.stringify(panel));
+    await shot('categories-light-default');
+    await ev(`document.querySelector('.icon-grid button[data-icon="server"]').click(); 'ok'`);
+    await waitFor(`document.querySelector('.icon-grid button[data-icon="server"]').getAttribute('aria-pressed') === 'true'`, 5000, '图标点选生效');
+    await ev(`document.querySelector('.color-grid button[data-color="pink"]').click(); 'ok'`);
+    await waitFor(`document.querySelector('.color-grid button[data-color="pink"]').getAttribute('aria-pressed') === 'true'`, 5000, '颜色点选生效');
+    const restyled = await ev(`(async () => { const card = [...document.querySelectorAll('[data-cat-card]')].find(c => c.dataset.catCard === '网站'); const c = (await window.safeVault.categories()).find(x => x.name === '网站'); return { tile: getComputedStyle(card.querySelector('.cat-logo')).backgroundColor, icon: card.querySelector('.cat-logo svg').getAttribute('class'), stored: c.icon + '/' + c.color }; })()`);
+    assert(restyled.stored === 'server/pink' && restyled.tile === await rgbOf('var(--cat-pink-soft)') && restyled.icon.includes('lucide-server'), '点选图标和颜色后立即生效并保存', JSON.stringify(restyled));
+    await shot('categories-light');
+    await ev(nav('密码库'));
+    await sleep(300);
+    const pinkStrong = await rgbOf('var(--cat-pink-strong)'), pinkSoft = await rgbOf('var(--cat-pink-soft)');
+    const vaultStyle = await ev(`(() => { const row = [...document.querySelectorAll('.entry-row')].find(r => r.querySelector('.category-tag').textContent === '网站'); const chip = [...document.querySelectorAll('.category-row .chip')].find(c => c.textContent === '网站'); return { tag: getComputedStyle(row.querySelector('.category-tag')).color, tile: getComputedStyle(row.querySelector('.cat-logo')).backgroundColor, dot: getComputedStyle(chip.querySelector('.chip-dot')).backgroundColor, icon: row.querySelector('.cat-logo svg').getAttribute('class') }; })()`);
+    assert(vaultStyle.tag === pinkStrong && vaultStyle.tile === pinkSoft && vaultStyle.dot === pinkStrong && vaultStyle.icon.includes('lucide-server'), '密码库里记录行、分类标签和筛选按钮圆点都用上了新的外观', JSON.stringify(vaultStyle));
+    await ev(`[...document.querySelectorAll('.category-row .chip')].find(c => c.textContent === '邮箱').click(); 'ok'`);
+    await sleep(250);
+    const chipSel = await ev(`(() => { const c = [...document.querySelectorAll('.category-row .chip')].find(c => c.textContent === '邮箱'); return { bg: getComputedStyle(c).backgroundColor, color: getComputedStyle(c).color }; })()`);
+    assert(chipSel.bg === await rgbOf('var(--cat-teal-soft)') && chipSel.color === await rgbOf('var(--cat-teal-strong)'), '选中的分类按钮用该分类的浅底和深字', JSON.stringify(chipSel));
+    await shot('vault-light-cats');
+    await ev(`document.querySelector('.page-heading button.primary').click(); 'ok'`);
+    await waitFor(`document.querySelector('.entry-form .cat-select')`, 5000, '表单的分类下拉框');
+    await ev(`(() => { const sel = document.querySelector('.entry-form .cat-select select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, '邮箱'); sel.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()`);
+    await sleep(150);
+    const formTile = await ev(`(() => { const t = document.querySelector('.entry-form .cat-select .cat-logo'); return { bg: getComputedStyle(t).backgroundColor, icon: t.querySelector('svg').getAttribute('class') }; })()`);
+    assert(formTile.bg === await rgbOf('var(--cat-teal-soft)') && formTile.icon.includes('lucide-mail'), '表单里分类下拉框旁的图标块随所选分类变化', JSON.stringify(formTile));
+    await shot('form-category-tile');
+    await ev(`document.querySelector('.modal .modal-actions .secondary').click(); 'ok'`);
+    await waitFor(`!document.querySelector('.entry-form')`, 5000, '关闭表单');
+    await ev(nav('分类管理'));
+    await waitFor(`document.querySelector('[data-cat-card="其他"] .cat-grip')`, 5000, '分类管理页');
+    // 先收起外观面板：它展开时会把下面的卡片顶出窗口的可视区域，按下去就落在空白处了。
+    await ev(`document.querySelector('.style-actions .secondary').click(); 'ok'`);
+    await waitFor(`!document.querySelector('.category-style-panel')`, 5000, '收起外观面板');
+    // 真实鼠标事件拖拽（DOM 的 click() 不会产生 pointer 事件序列）：把「其他」拖到「网站」的位置。
+    const center = sel => ev(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    const mouseEvent = (type, x, y, extra = {}) => call('Input.dispatchMouseEvent', { type, x, y, button: 'left', pointerType: 'mouse', clickCount: 1, ...extra });
+    const gripAt = await center('[data-cat-card="其他"] .cat-grip'), overSite = await center('[data-cat-card="网站"] .category-main');
+    // 记录页面实际收到的指针事件，拖拽不生效时用来区分“鼠标事件没送到”和“界面没响应”。
+    await ev(`(() => { window.__ptr = []; for (const t of ['pointerdown', 'pointerup', 'pointercancel']) document.addEventListener(t, e => window.__ptr.push(t + ' ' + e.target.tagName + '.' + (e.target.getAttribute('class') || '') + ' ' + e.clientX + ',' + e.clientY + ' button=' + e.button), true); return 'ok'; })()`);
+    await mouseEvent('mouseMoved', gripAt.x, gripAt.y, { button: 'none' });
+    await mouseEvent('mousePressed', gripAt.x, gripAt.y);
+    for (let i = 1; i <= 8; i++) { await mouseEvent('mouseMoved', gripAt.x + (overSite.x - gripAt.x) * i / 8, gripAt.y + (overSite.y - gripAt.y) * i / 8); await sleep(30); }
+    const live = await ev(`({ first: document.querySelector('[data-cat-card]').dataset.catCard, dragging: document.querySelectorAll('.category-card.dragging').length, ptr: window.__ptr })`);
+    await mouseEvent('mouseReleased', overSite.x, overSite.y);
+    assert(live.first === '其他' && live.dragging === 1, '拖动过程中卡片即时让位，被拖的卡片带拖动态', JSON.stringify(live));
+    await waitUntil(`window.safeVault.categories().then(list => list.map(c => c.name).join() === '其他,网站,邮箱,社交,工作,金融')`, 5000, '拖拽后的顺序保存');
+    assert(await ev(`[...document.querySelectorAll('[data-cat-card]')].map(c => c.dataset.catCard).join()`) === '其他,网站,邮箱,社交,工作,金融' && await ev(`document.querySelectorAll('.category-card.dragging').length`) === 0, '松手后界面顺序与保存的顺序一致，拖动态清除');
+    ok('拖拽把手把「其他」拖到第一位并保存');
+    await ev(`(() => { const g = document.querySelector('[data-cat-card="其他"] .cat-grip'); g.focus(); g.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); return 'ok'; })()`);
+    await waitUntil(`window.safeVault.categories().then(list => list.map(c => c.name).join() === '网站,其他,邮箱,社交,工作,金融')`, 5000, '方向键下移后的顺序');
+    await waitUntil(`document.activeElement === document.querySelector('[data-cat-card="其他"] .cat-grip')`, 3000, '焦点回到把手');
+    assert(await ev(`[...document.querySelectorAll('[data-cat-card]')].map(c => c.dataset.catCard).join()`) === '网站,其他,邮箱,社交,工作,金融', '选中把手按方向键下移一位并保存，焦点留在把手上');
+    await ev(`document.querySelector('.sidebar-bottom .nav-item').click(); 'ok'`);
+    await waitFor(`document.querySelector('.auth-wrap')`, 5000, '锁定');
+    await ev(`(() => { const i = document.querySelector('.auth-form input[type=password]'); window.__set(i, ${JSON.stringify(MASTER)}); return 'ok'; })()`);
+    await ev(`document.querySelector('.auth-form button.primary').click(); 'ok'`);
+    await waitFor(`document.querySelector('.app-shell')`, 30000, '重新解锁');
+    const persisted = await ev(`(async () => { const list = await window.safeVault.categories(); const site = list.find(c => c.name === '网站'); return { order: list.map(c => c.name).join(), style: site.icon + '/' + site.color }; })()`);
+    assert(persisted.order === '网站,其他,邮箱,社交,工作,金融' && persisted.style === 'server/pink', '锁定再解锁后，顺序和外观都保持', JSON.stringify(persisted));
+    await ev(nav('密码库'));
+    await sleep(300);
+    assert(await ev(`[...document.querySelectorAll('.category-row .chip')].map(c => c.textContent).join()`) === '全部,网站,其他,邮箱,社交,工作,金融', '密码库筛选按钮的顺序跟着分类顺序走');
+    await ev(`document.querySelector('.category-row .chip').click(); 'ok'`);
+    await sleep(200);
     // --- 9. 主题切换（顶栏按钮：明亮 → 暗色 → 明亮） ---
     await ev(`document.querySelector('.top-actions button.avatar').click(); 'ok'`);
     await sleep(300);
@@ -342,6 +427,16 @@ async function main() {
     await ev(nav('密码库'));
     await waitFor(`document.querySelector('.entry-flag')`, 5000, '暗色下带安全提示标记的列表');
     await shot('vault-dark-flags');
+    const darkContrast = await catContrast();
+    assert(darkContrast.every(c => c.min >= 4.5), '暗色主题下 10 个分类色的对比度都不低于 4.5:1', JSON.stringify(darkContrast));
+    await shot('vault-dark-cats');
+    await ev(nav('分类管理'));
+    await waitFor(`document.querySelector('[data-cat-card]')`, 5000, '暗色下的分类管理页');
+    if (!(await ev(`!!document.querySelector('.category-style-panel')`))) await ev(`[...document.querySelectorAll('[data-cat-card]')].find(c => c.dataset.catCard === '网站').querySelector('[title="外观"]').click(); 'ok'`);
+    await waitFor(`document.querySelector('.category-style-panel')`, 5000, '暗色下展开的外观面板');
+    await shot('categories-dark');
+    await ev(nav('密码库'));
+    await sleep(300);
     await ev(`document.querySelector('.top-actions button.avatar').click(); 'ok'`);
     await sleep(300);
     assert(await ev(`document.documentElement.dataset.theme`) === 'light', '再次点击切回明亮主题');

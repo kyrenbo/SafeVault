@@ -6,7 +6,7 @@ const crypto = require("node:crypto");
 const argon2 = require("argon2");
 const { openDatabase } = require("./db-safety.cjs");
 const { encryptObject: encryptWithKey, decryptObject: decryptWithKey } = require("./vault-crypto.cjs");
-const { listCategories, createCategory, renameCategory, deleteCategory } = require("./categories.cjs");
+const { listCategories, createCategory, renameCategory, deleteCategory, setCategoryStyle, reorderCategories } = require("./categories.cjs");
 const { writeBackupFile, inspectBackupFile, restoreBackupFile } = require("./backup.cjs");
 const { listEntries, saveEntry } = require("./entries.cjs");
 
@@ -217,6 +217,8 @@ app.whenReady().then(() => {
   ipcMain.handle("categories:create", (_,name) => { requireUnlocked(); return createCategory(db, vaultKey, name); });
   ipcMain.handle("categories:rename", (_,oldName,newName) => { requireUnlocked(); return renameCategory(db, vaultKey, oldName, newName); });
   ipcMain.handle("categories:delete", (_,name,moveTo) => { requireUnlocked(); return deleteCategory(db, vaultKey, name, moveTo); });
+  ipcMain.handle("categories:style", (_,name,patch) => { requireUnlocked(); return setCategoryStyle(db, vaultKey, name, patch); });
+  ipcMain.handle("categories:reorder", (_,order) => { requireUnlocked(); return reorderCategories(db, vaultKey, order); });
   ipcMain.handle("password:generate", (_,o) => generatePassword(o));
   ipcMain.handle("backup:export", (_,p) => exportEncryptedBackup(p));
   ipcMain.handle("backup:import", (_,p) => importEncryptedBackup(p));

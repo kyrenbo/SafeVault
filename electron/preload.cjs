@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld("safeVault", {
   createCategory: name => ipcRenderer.invoke("categories:create", name),
   renameCategory: (oldName, newName) => ipcRenderer.invoke("categories:rename", oldName, newName),
   deleteCategory: (name, moveTo) => ipcRenderer.invoke("categories:delete", name, moveTo),
+  setCategoryStyle: (name, patch) => ipcRenderer.invoke("categories:style", name, patch),
+  reorderCategories: order => ipcRenderer.invoke("categories:reorder", order),
   generate: o => ipcRenderer.invoke("password:generate", o),
   copy: s => ipcRenderer.invoke("clipboard:copy", s),
   exportBackup: p => ipcRenderer.invoke("backup:export", p),
