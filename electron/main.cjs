@@ -8,6 +8,7 @@ const { openDatabase } = require("./db-safety.cjs");
 const { encryptObject: encryptWithKey, decryptObject: decryptWithKey } = require("./vault-crypto.cjs");
 const { listCategories, createCategory, renameCategory, deleteCategory } = require("./categories.cjs");
 const { writeBackupFile, inspectBackupFile, restoreBackupFile } = require("./backup.cjs");
+const { listEntries, saveEntry } = require("./entries.cjs");
 
 // 测试隔离：设置了 SAFEVAULT_DATA_DIR 时，数据库与桌面偏好等全部随 userData 一起进临时目录。
 if (process.env.SAFEVAULT_DATA_DIR) app.setPath("userData", process.env.SAFEVAULT_DATA_DIR);
@@ -115,31 +116,6 @@ function copyToClipboard(value) {
   }, CLIPBOARD_CLEAR_MS);
   return {ok:true};
 }
-function listEntries() {
-  requireUnlocked();
-  return db.prepare("SELECT * FROM entries ORDER BY updated_at DESC").all().map(row => ({ id:row.id, ...decryptObject(row.id,row), createdAt:row.created_at, updatedAt:row.updated_at }));
-}
-function saveEntry(input) {
-  requireUnlocked();
-  const now = new Date().toISOString();
-  const id = input.id || crypto.randomUUID();
-  const safe = { title:String(input.title||"").slice(0,120), username:String(input.username||"").slice(0,250),
-    password:String(input.password||"").slice(0,2000), url:String(input.url||"").slice(0,1000),
-    category:String(input.category||"其他").slice(0,40), notes:String(input.notes||"").slice(0,5000),
-    favorite:!!input.favorite,
-    tags: Array.isArray(input.tags)
-      ? [...new Set(input.tags.map(t => String(t||"").trim()).filter(Boolean))].slice(0, 8).map(t => t.slice(0, 40))
-      : [] };
-  if (!safe.title.trim()) throw new Error("请填写名称。");
-  if (!safe.password) throw new Error("请填写密码。");
-  const old = db.prepare("SELECT created_at FROM entries WHERE id=?").get(id);
-  const enc = encryptObject(id, safe);
-  db.prepare(`INSERT INTO entries(id,nonce,ciphertext,tag,created_at,updated_at)
-    VALUES(@id,@nonce,@ciphertext,@tag,@created_at,@updated_at)
-    ON CONFLICT(id) DO UPDATE SET nonce=@nonce,ciphertext=@ciphertext,tag=@tag,updated_at=@updated_at`)
-    .run({id,...enc,created_at:old?.created_at||now,updated_at:now});
-  return {ok:true,id};
-}
 function deleteEntry(id) { requireUnlocked(); db.prepare("DELETE FROM entries WHERE id=?").run(id); return {ok:true}; }
 function generatePassword(opts={}) {
   const length = Math.min(64,Math.max(12,Number(opts.length)||20));
@@ -234,8 +210,8 @@ app.whenReady().then(() => {
   ipcMain.handle("vault:create", (_,p) => createVault(p));
   ipcMain.handle("vault:unlock", (_,p) => unlockVault(p));
   ipcMain.handle("vault:lock", () => lockVault("manual"));
-  ipcMain.handle("entries:list", () => listEntries());
-  ipcMain.handle("entries:save", (_,v) => saveEntry(v));
+  ipcMain.handle("entries:list", () => { requireUnlocked(); return listEntries(db, vaultKey); });
+  ipcMain.handle("entries:save", (_,v) => { requireUnlocked(); return saveEntry(db, vaultKey, v); });
   ipcMain.handle("entries:delete", (_,id) => deleteEntry(id));
   ipcMain.handle("categories:list", () => { requireUnlocked(); return listCategories(db, vaultKey); });
   ipcMain.handle("categories:create", (_,name) => { requireUnlocked(); return createCategory(db, vaultKey, name); });

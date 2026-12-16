@@ -15,6 +15,6 @@ declare global {
       uiSettings:()=>Promise<{autoLockMinutes:number;minimizeToTray:boolean;globalShortcutEnabled:boolean;version:string;dataDir:string;shortcut:string}>; setUiSettings:(p:{autoLockMinutes?:number;minimizeToTray?:boolean;globalShortcutEnabled?:boolean})=>Promise<{autoLockMinutes:number;minimizeToTray:boolean;globalShortcutEnabled:boolean;version:string;dataDir:string;shortcut:string}>;
     }
   }
-  interface Entry { id:string; title:string; username:string; password:string; url:string; category:string; notes:string; favorite:boolean; tags?:string[]; createdAt:string; updatedAt:string; }
+  interface Entry { id:string; title:string; username:string; password:string; url:string; category:string; notes:string; favorite:boolean; tags?:string[]; createdAt:string; updatedAt:string; passwordChangedAt?:number; }
   interface Category { name:string; builtin:boolean; }
 }

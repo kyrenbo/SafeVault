@@ -42,6 +42,8 @@ function validateBackupPayload(payload) {
     }
     if (entry.createdAt !== undefined && !isValidIsoDate(entry.createdAt)) throw new Error("备份记录创建时间无效。");
     if (entry.updatedAt !== undefined && !isValidIsoDate(entry.updatedAt)) throw new Error("备份记录更新时间无效。");
+    // 1.3：可选的密码最后修改时间（ms 时间戳）；旧备份没有该字段照常有效。
+    if (entry.passwordChangedAt !== undefined && !(Number.isSafeInteger(entry.passwordChangedAt) && entry.passwordChangedAt >= 0)) throw new Error("备份记录密码修改时间无效。");
   }
   return payload.entries;
 }

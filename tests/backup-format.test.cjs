@@ -41,6 +41,15 @@ test('accepts well-formed tags and rejects malformed ones', () => {
   assert.throws(() => validateBackupPayload({format:BACKUP_FORMAT,version:1,exportedAt:iso,entries:[entry({tags:new Array(9).fill('t')})]}), /标签无效/);
 });
 
+test('passwordChangedAt is optional and must be a non-negative safe integer when present', () => {
+  const payload = entries => ({format:BACKUP_FORMAT,version:1,exportedAt:iso,entries});
+  assert.equal(validateBackupPayload(payload([entry()])).length, 1); // 1.3 之前的备份没有该字段
+  assert.equal(validateBackupPayload(payload([entry({passwordChangedAt:0}), entry({id:'entry-2',passwordChangedAt:1700000000000})])).length, 2);
+  for (const bad of ['1700000000000', NaN, Infinity, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, null]) {
+    assert.throws(() => validateBackupPayload(payload([entry({passwordChangedAt:bad})])), /密码修改时间无效/, `should reject ${String(bad)}`);
+  }
+});
+
 test('rejects unsupported backup KDF parameters', () => {
   const e = envelope({kdf:{...BACKUP_KDF,memoryCost:1}});
   assert.throws(() => validateBackupEnvelope(e), /加密参数/);

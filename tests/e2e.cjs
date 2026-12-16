@@ -3,7 +3,10 @@
 //
 // 覆盖：启动（隔离数据目录）→ 创建保险箱 → 数据库加密落盘检查 → 锁定 →
 // 错误口令拒绝 → 正确口令解锁 → 新增记录 → 记录行语义结构（Epic E1）→
-// 详情面板密码显隐（Epic E2）→ 锁定后敏感状态清空 → typography token 生效。
+// 详情面板密码显隐（Epic E2）→ 锁定后敏感状态清空 → typography token 生效 →
+// 分类/标签 → 备份全链路 → 桌面行为设置 → 密码健康检查（评分、规则清单、跳转、生成器修复）。
+//
+// 设 E2E_SHOTS=<目录> 可在关键步骤额外保存截图（PNG）。
 //
 // 不覆盖（仍需人工实测，见 SECURITY_TEST_PLAN.md）：5 分钟自动锁定、系统休眠锁定、
 // 剪贴板 30 秒条件清理、原生保存/打开对话框的备份恢复流程。
@@ -21,6 +24,10 @@ if (typeof WebSocket !== 'function') {
 const ROOT = path.join(__dirname, '..');
 const MASTER = 'E2eMasterPass123!';
 const SECRET = 'E2eSecret!456';
+const PKG_VERSION = require('../package.json').version;
+// 可选截图目录：设置后会在关键步骤存 PNG，并关掉窗口遮挡检测（见 shot）。
+const SHOTS = process.env.E2E_SHOTS ? path.resolve(process.env.E2E_SHOTS) : null;
+if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 
 let passed = 0, failed = 0;
 const ok = (name) => { passed++; console.log(`ok ${passed} - ${name}`); };
@@ -30,11 +37,12 @@ const assert = (cond, name, detail = '断言失败') => { cond ? ok(name) : fail
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function main() {
-  const electronPath = require('electron'); // npm 包导出可执行文件路径
+  // 默认测开发目录（electron .）；设 E2E_EXE=<打包后的 SafeVault.exe> 可对安装包产物跑同一套流程。
+  const exe = process.env.E2E_EXE ? path.resolve(process.env.E2E_EXE) : require('electron');
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'safevault-e2e-'));
   const backupDir = path.join(dataDir, 'backups');
   fs.mkdirSync(backupDir, { recursive: true });
-  const child = spawn(electronPath, ['.', '--remote-debugging-port=0'], {
+  const child = spawn(exe, [...(process.env.E2E_EXE ? [] : ['.']), '--remote-debugging-port=0', ...(SHOTS ? ['--disable-features=CalculateNativeWinOcclusion'] : [])], {
     cwd: ROOT,
     env: (() => { const e = { ...process.env, SAFEVAULT_DATA_DIR: dataDir, SAFEVAULT_TEST_DIALOG_DIR: backupDir }; delete e.ELECTRON_RUN_AS_NODE; return e; })(),
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -72,7 +80,7 @@ async function main() {
     const call = (method, params = {}) => Promise.race([
       new Promise(res => { const i = ++msgId; pending.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); }),
       new Promise((_, rej) => setTimeout(() => rej(new Error(`CDP 调用超时：${method}`)), 20000)),
-    ]);
+    ]).then(m => { if (m.error) throw new Error(`CDP 返回错误（${method}）：${m.error.message}`); return m; });
     const ev = async expression => {
       const r = (await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.result;
       if (r.type === 'object' && r.subtype === 'error') throw new Error('页面错误: ' + r.description);
@@ -85,6 +93,13 @@ async function main() {
         if (Date.now() - t0 > timeout) throw new Error('timeout: ' + (label || expr));
         await sleep(250);
       }
+    };
+    // 截图：窗口被其他程序完全遮挡时 Chromium 会停止出帧，截图模式因此关掉遮挡检测。
+    const shot = async name => {
+      if (!SHOTS) return;
+      const r = await call('Page.captureScreenshot', { format: 'png' });
+      if (!r.result || !r.result.data) throw new Error('截图失败：' + name);
+      fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(r.result.data, 'base64'));
     };
     // --- 1. 创建保险箱 ---
     // 注意：__set 必须等初始文档加载完成后再注入，否则会被后续导航重置（真实页面加载会换 window）。
@@ -213,7 +228,7 @@ async function main() {
     await ev(`[...document.querySelectorAll('.nav-item')].find(b=>b.textContent.includes('设置')).click(); 'ok'`);
     await waitFor(`document.querySelector('.backup-card .ui-select')`, 5000, '桌面行为卡');
     const ver = await ev(`document.querySelector('.ui-meta span').textContent`);
-    assert(ver.includes('版本 1.2.0'), '设置页显示应用版本', ver);
+    assert(ver.includes(`版本 ${PKG_VERSION}`), '设置页显示的版本与 package.json 一致', ver);
     const lockBefore = await ev(`window.safeVault.uiSettings().then(s=>s.autoLockMinutes)`);
     await ev(`document.querySelectorAll('.backup-card .ui-select')[0].value = '15'; document.querySelectorAll('.backup-card .ui-select')[0].dispatchEvent(new Event('change', { bubbles: true })); 'ok'`);
     await sleep(400);
@@ -232,6 +247,87 @@ async function main() {
     assert(fonts.primary === '13px', '主按钮使用 --font-sm（13px）', fonts.primary);
     assert(fonts.rowTitle === '13px', '记录标题使用 --font-sm（13px）', fonts.rowTitle);
 
+    // --- 11. 密码健康检查（1.3.0）：评分、规则清单、跳转定位、生成器修复、密码修改时间 ---
+    const nav = label => `[...document.querySelectorAll('.nav-item')].find(b=>b.textContent.includes(${JSON.stringify(label)})).click(); 'ok'`;
+    const fieldText = (scope, label) => `[...document.querySelectorAll(${JSON.stringify(scope + ' .detail-field')})].find(d => d.querySelector('small').textContent === ${JSON.stringify(label)}).querySelector('b').textContent`;
+    const ruleByTitle = keyword => `[...document.querySelectorAll('.rule')].find(e => e.querySelector('.rule-head b').textContent.includes(${JSON.stringify(keyword)}))`;
+    await ev(nav('安全检查'));
+    await waitFor(`document.querySelector('.health-score')`, 5000, '安全检查页');
+    // 此时共 2 条记录：「E2E 标签记录」的密码只有 11 位，长度规则扣 20×1/2=10 分。
+    const score0 = await ev(`document.querySelector('.health-score strong').textContent`);
+    assert(score0 === '90', '评分由规则扣分得出（2 条记录中 1 条长度不足 → 90）', score0);
+    const summary0 = await ev(`document.querySelector('.health-score p').textContent`);
+    assert(summary0.includes('1 条记录有待处理项'), '评分卡说明有待处理的记录数', summary0);
+    const ruleView = await ev(`(() => { const x = ${ruleByTitle('长度不足')}; return { rules: document.querySelectorAll('.rule').length, sideBySide: document.querySelector('.rule-list').getBoundingClientRect().left >= document.querySelector('.health-score').getBoundingClientRect().right - 1, count: x.querySelector('.rule-count').textContent, points: x.querySelector('.rule-points').textContent, chips: [...x.querySelectorAll('.tag-chip.jump')].map(c => c.textContent), otherHits: [...document.querySelectorAll('.rule.hit')].filter(e => e !== x).length }; })()`);
+    assert(ruleView.rules === 6, '安全检查页列出 6 条规则', ruleView.rules);
+    assert(ruleView.sideBySide, '规则清单排在分数卡右侧，各占一栏', 'rule-list 没有落在 health-grid 的第二列');
+    assert(ruleView.count === '1 条命中' && ruleView.points === '扣 10 分', '规则行显示命中条数与扣分', JSON.stringify(ruleView));
+    assert(ruleView.chips.length === 1 && ruleView.chips[0] === 'E2E 标签记录', '命中的记录以可点击条目列出', JSON.stringify(ruleView.chips));
+    assert(ruleView.otherHits === 0, '其余 5 条规则未命中', ruleView.otherHits);
+    await shot('health-light');
+    await ev(`${ruleByTitle('长度不足')}.querySelector('.tag-chip.jump').click(); 'ok'`);
+    await waitFor(`document.querySelector('.detail-panel')`, 5000, '跳转后的详情面板');
+    const jumped = await ev(`({ title: document.querySelector('.detail-panel h2').textContent, hints: ${fieldText('.detail-panel', '安全提示')}, flags: document.querySelectorAll('.entry-flag').length })`);
+    assert(jumped.title === 'E2E 标签记录' && jumped.hints.includes('长度不足 12 位'), '点击命中条目跳回密码库并打开这条记录', JSON.stringify(jumped));
+    assert(jumped.flags === 1, '列表里命中记录带安全提示标记', jumped.flags);
+    await ev(nav('安全检查'));
+    await waitFor(`document.querySelector('.rule')`, 5000, '回到安全检查页');
+    await ev(`${ruleByTitle('长度不足')}.querySelector('.link-button').click(); 'ok'`);
+    await sleep(300);
+    const ruleFiltered = await ev(`({ banner: document.querySelector('.rule-filter b')?.textContent, rows: document.querySelectorAll('.entry-row').length })`);
+    assert((ruleFiltered.banner || '').includes('长度不足 12 位') && ruleFiltered.rows === 1, '「在密码库中查看」只列出命中记录', JSON.stringify(ruleFiltered));
+    await ev(`document.querySelector('.rule-filter .secondary').click(); 'ok'`);
+    await sleep(300);
+    assert(await ev(`document.querySelectorAll('.entry-row').length`) === 2, '清除筛选后记录全部回来');
+    // 修复：编辑 → 用生成器换强密码 → 保存。提示消失，并记下密码修改时间。
+    await ev(`[...document.querySelectorAll('.entry-row')].find(r => r.textContent.includes('E2E 标签记录')).querySelector('.entry-actions [title="编辑"]').click(); 'ok'`);
+    await waitFor(`document.querySelector('.entry-form')`, 5000, '编辑表单');
+    await waitFor(`document.querySelector('.pw-hint.warn')`, 3000, '弱密码实时提示');
+    const hintBefore = await ev(`document.querySelector('.pw-hint').textContent`);
+    assert(hintBefore.includes('长度不足 12 位'), '编辑表单对现有弱密码实时提示', hintBefore);
+    await shot('entry-form-hint');
+    await ev(`document.querySelector('.password-input button.generate').click(); 'ok'`);
+    await waitFor(`document.querySelector('.pw-hint.ok')`, 5000, '生成后提示转为通过');
+    const gen = await ev(`({ len: document.querySelector('.password-input input').value.length, type: document.querySelector('.password-input input').type })`);
+    assert(gen.len === 20 && gen.type === 'text', '生成按钮填入 20 位强密码并显示明文', JSON.stringify(gen));
+    await ev(`document.querySelector('.entry-form button.primary').click(); 'ok'`);
+    await waitFor(`!document.querySelector('.entry-form')`, 8000, '保存后表单关闭');
+    await ev(`[...document.querySelectorAll('.entry-row')].find(r => r.textContent.includes('E2E 标签记录')).querySelector('button.entry-main').click(); 'ok'`);
+    await waitFor(`document.querySelector('.detail-panel')`, 5000, '保存后的详情面板');
+    const fixed = await ev(`window.safeVault.list().then(list => { const e = list.find(x => x.title === 'E2E 标签记录'); return { fresh: typeof e.passwordChangedAt === 'number' && Date.now() - e.passwordChangedAt < 60000, age: ${fieldText('.detail-panel', '密码修改时间')}, hints: ${fieldText('.detail-panel', '安全提示')}, flags: document.querySelectorAll('.entry-flag').length }; })`);
+    assert(fixed.fresh, '改密码后写入密码修改时间', JSON.stringify(fixed));
+    assert(!fixed.age.includes('未知') && fixed.hints === '未发现问题' && fixed.flags === 0, '详情显示修改时间，安全提示与列表标记消失', JSON.stringify(fixed));
+    const statClean = await ev(`[...document.querySelectorAll('.stat-card')].find(c=>c.textContent.includes('安全状态')).textContent`);
+    assert(statClean.includes('良好'), '问题修复后密码库的安全状态卡回到良好', statClean);
+    // 再加记录：表单实时提示常见密码、密码与用户名相像；两条共用同一个密码时归为一组。
+    const setForm = (title, user, pw) => ev(`(() => { const f = document.querySelector('.entry-form'); const q = s => f.querySelector(s); window.__set(q('input[placeholder="例如：Google"]'), ${JSON.stringify(title)}); window.__set(q('input[placeholder="登录账号"]'), ${JSON.stringify(user)}); window.__set(q('.password-input input'), ${JSON.stringify(pw)}); return 'ok'; })()`);
+    const addEntry = async (title, user, pw) => { await ev(`document.querySelector('.page-heading button.primary').click(); 'ok'`); await waitFor(`document.querySelector('.entry-form')`, 5000, '添加表单'); await setForm(title, user, pw); };
+    await addEntry('E2E 论坛', 'ren_games', 'Password123!');
+    await waitFor(`document.querySelector('.pw-hint')?.textContent.includes('常见密码')`, 3000, '常见密码提示');
+    await ev(`window.__set(document.querySelector('.password-input input'), 'ren_games2024'); 'ok'`);
+    await waitFor(`document.querySelector('.pw-hint')?.textContent.includes('和用户名太像')`, 3000, '与用户名相像提示');
+    ok('表单实时提示常见密码、密码与用户名相像');
+    await shot('entry-form-hint-username');
+    await ev(`window.__set(document.querySelector('.password-input input'), 'Shared-Strong-Pass-77'); 'ok'`);
+    await waitFor(`document.querySelector('.pw-hint.ok')`, 3000, '换成强密码后提示通过');
+    await ev(`document.querySelector('.entry-form button.primary').click(); 'ok'`);
+    await waitFor(`!document.querySelector('.entry-form')`, 8000, '第三条保存');
+    await addEntry('E2E 共用密码', 'other-user', 'Shared-Strong-Pass-77');
+    await ev(`document.querySelector('.entry-form button.primary').click(); 'ok'`);
+    await waitFor(`!document.querySelector('.entry-form')`, 8000, '第四条保存');
+    await ev(nav('安全检查'));
+    await waitFor(`document.querySelector('.reuse-group')`, 5000, '重复密码分组');
+    const reusedView = await ev(`(() => { const x = ${ruleByTitle('同一个密码')}; return { score: document.querySelector('.health-score strong').textContent, summary: document.querySelector('.health-score p').textContent, groups: [...x.querySelectorAll('.reuse-group')].map(g => [...g.querySelectorAll('.tag-chip')].map(c => c.textContent)), chips: [...x.querySelectorAll('.tag-chip')].map(c => c.textContent) }; })()`);
+    assert(reusedView.groups.length === 1 && reusedView.groups[0].length === 2 && reusedView.groups[0].includes('E2E 论坛') && reusedView.groups[0].includes('E2E 共用密码'), '共用密码的两条记录归为一组（组内顺序同密码库列表）', JSON.stringify(reusedView.groups));
+    assert(!reusedView.chips.some(c => c.includes('E2E 测试站点') || c.includes('E2E 标签记录')), '独享密码的记录不算重复', JSON.stringify(reusedView.chips));
+    assert(reusedView.score === '95', '重复密码按占比扣分（4 条里 2 条 → 95）', reusedView.score);
+    assert(reusedView.summary.includes('2 条记录有待处理项'), '评分卡只统计真正有问题的记录', reusedView.summary);
+    await shot('health-light-reused');
+    await ev(nav('密码库'));
+    await sleep(300);
+    const statFlagged = await ev(`[...document.querySelectorAll('.stat-card')].find(c=>c.textContent.includes('安全状态')).textContent`);
+    assert(statFlagged.includes('需关注') && statFlagged.includes('2 条记录待处理'), '密码库的安全状态卡显示待处理记录数', statFlagged);
+
     // --- 9. 主题切换（顶栏按钮：明亮 → 暗色 → 明亮） ---
     await ev(`document.querySelector('.top-actions button.avatar').click(); 'ok'`);
     await sleep(300);
@@ -240,6 +336,12 @@ async function main() {
     const darkBg = await ev(`getComputedStyle(document.body).backgroundColor`);
     assert(darkBg === 'rgb(15, 21, 18)', '暗色主题背景色生效', darkBg);
     assert(await ev(`localStorage.getItem('safevault.theme')`) === 'dark', '主题选择写入 localStorage 持久化');
+    await ev(nav('安全检查'));
+    await waitFor(`document.querySelector('.reuse-group')`, 5000, '暗色下的安全检查页');
+    await shot('health-dark');
+    await ev(nav('密码库'));
+    await waitFor(`document.querySelector('.entry-flag')`, 5000, '暗色下带安全提示标记的列表');
+    await shot('vault-dark-flags');
     await ev(`document.querySelector('.top-actions button.avatar').click(); 'ok'`);
     await sleep(300);
     assert(await ev(`document.documentElement.dataset.theme`) === 'light', '再次点击切回明亮主题');
