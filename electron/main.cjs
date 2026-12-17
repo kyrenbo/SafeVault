@@ -7,7 +7,8 @@ const { openDatabase } = require("./db-safety.cjs");
 const { encryptObject: encryptWithKey, decryptObject: decryptWithKey } = require("./vault-crypto.cjs");
 const { listCategories, createCategory, renameCategory, deleteCategory, setCategoryStyle, reorderCategories } = require("./categories.cjs");
 const { writeBackupFile, inspectBackupFile, restoreBackupFile } = require("./backup.cjs");
-const { listEntries, saveEntry } = require("./entries.cjs");
+const { listEntries, findEntry, saveEntry } = require("./entries.cjs");
+const { parseTotpInput, totpAt } = require("./totp.cjs");
 const { deriveMasterKey, verifierOf, changeMasterPassword } = require("./vault-password.cjs");
 
 // 测试隔离：设置了 SAFEVAULT_DATA_DIR 时，数据库与桌面偏好等全部随 userData 一起进临时目录。
@@ -235,6 +236,15 @@ app.whenReady().then(() => {
   ipcMain.handle("entries:list", () => { requireUnlocked(); return listEntries(db, vaultKey); });
   ipcMain.handle("entries:save", (_,v) => { requireUnlocked(); return saveEntry(db, vaultKey, v); });
   ipcMain.handle("entries:delete", (_,id) => deleteEntry(id));
+  // 两步验证码：解析在保存前和离开输入框时做；验证码按秒取，密钥的解码和计算都在主进程，界面只拿到数字。
+  ipcMain.handle("totp:parse", (_, text) => { requireUnlocked(); return parseTotpInput(text); });
+  ipcMain.handle("totp:code", (_, id) => {
+    requireUnlocked();
+    const entry = findEntry(db, vaultKey, id);
+    if (!entry) throw new Error("记录不存在，可能已被删除。");
+    if (!entry.totp) throw new Error("这条记录没有设置验证码。");
+    return totpAt(entry.totp, Date.now());
+  });
   ipcMain.handle("categories:list", () => { requireUnlocked(); return listCategories(db, vaultKey); });
   ipcMain.handle("categories:create", (_,name) => { requireUnlocked(); return createCategory(db, vaultKey, name); });
   ipcMain.handle("categories:rename", (_,oldName,newName) => { requireUnlocked(); return renameCategory(db, vaultKey, oldName, newName); });

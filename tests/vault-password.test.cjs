@@ -13,7 +13,7 @@ const OLD_PW = 'OldMaster!2026a';
 const NEW_PW = 'NewMaster!2026b';
 const notWeak = () => false;
 
-// 建一个与 createVault 结构相同的保险箱：盐、校验值、三条记录（带标签、修改时间、收藏），
+// 建一个与 createVault 结构相同的保险箱：盐、校验值、三条记录（带标签、修改时间、收藏、验证码），
 // 以及分类列表和备份历史各一条 vault_meta。
 async function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sv-pw-'));
@@ -26,7 +26,7 @@ async function setup() {
   db.prepare("INSERT INTO meta(key,value) VALUES('version','1')").run();
   const now = '2026-12-16T00:00:00.000Z';
   const entries = [
-    { id: 'e1', title: 'GitHub', username: 'kyrenbo', password: 'pw-one', url: 'https://github.com', category: '工作', notes: '', favorite: true, tags: ['工作', '常用'], passwordChangedAt: 1700000000000 },
+    { id: 'e1', title: 'GitHub', username: 'kyrenbo', password: 'pw-one', url: 'https://github.com', category: '工作', notes: '', favorite: true, tags: ['工作', '常用'], passwordChangedAt: 1700000000000, totp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 } },
     { id: 'e2', title: 'QQ 邮箱', username: 'a@qq.com', password: 'pw-two', url: '', category: '邮箱', notes: 'n', favorite: false },
     { id: 'e3', title: 'Steam', username: 'ren', password: 'pw-three', url: '', category: '游戏', notes: '', favorite: false, tags: [] }
   ];
@@ -69,7 +69,7 @@ test('changing the master password re-encrypts everything and the old password s
   assert.equal(await tryUnlock(ctx.db, OLD_PW), null, '旧主密码不能再解锁');
   const newKey = await tryUnlock(ctx.db, NEW_PW);
   assert.ok(newKey, '新主密码可以解锁');
-  assert.deepEqual(await readAll(ctx.db, newKey), before, '记录（含标签、修改时间、收藏）、分类、备份历史逐项相同');
+  assert.deepEqual(await readAll(ctx.db, newKey), before, '记录（含标签、修改时间、收藏、验证码）、分类、备份历史逐项相同');
   const afterRows = snapshot(ctx.db);
   assert.notEqual(afterRows.meta.find(m => m.key === 'salt').value, ctx.salt, '盐已更换');
   assert.notEqual(afterRows.meta.find(m => m.key === 'verifier').value, beforeRows.meta.find(m => m.key === 'verifier').value, '校验值已更换');

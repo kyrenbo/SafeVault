@@ -6,17 +6,21 @@
 // 详情面板密码显隐（Epic E2）→ 锁定后敏感状态清空 → typography token 生效 →
 // 分类/标签 → 备份全链路 → 桌面行为设置 → 密码健康检查（评分、规则清单、跳转、生成器修复）→
 // 分类外观与排序（默认外观、外观面板、真实鼠标拖拽、方向键、明暗两套主题的对比度）→
-// 修改主密码（对话框校验、改后新旧密码是否生效、锁定时清空）与备份携带分类列表（第 2 版、预览、恢复合并）。
+// 修改主密码（对话框校验、改后新旧密码是否生效、锁定时清空）与备份携带分类列表（第 2 版、预览、恢复合并）→
+// 两步验证码（链接解析、与参照实现对照、复制、锁定清理、搜索、编辑、备份往返）→ 旧记录的密码修改时间显示“未知”。
 //
 // 设 E2E_SHOTS=<目录> 可在关键步骤额外保存截图（PNG）。
 //
+// 在 Windows 上会读写系统剪贴板（复制验证码，锁定时清空，30 秒后自动清空），运行期间原有的剪贴板内容会被覆盖。
+//
 // 不覆盖（仍需人工实测，见 SECURITY_TEST_PLAN.md）：5 分钟自动锁定、系统休眠锁定、
-// 剪贴板 30 秒条件清理、原生保存/打开对话框的备份恢复流程。
+// 原生保存/打开对话框的备份恢复流程。
 
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 if (typeof WebSocket !== 'function') {
   console.error(`test:e2e 需要 Node.js 22+（内置 WebSocket），当前 ${process.version}`);
@@ -605,6 +609,143 @@ async function main() {
     await sleep(Math.max(0, 3600 - (Date.now() - toastT0)));
     const keptToast = await ev(`document.querySelector('.toast')?.textContent || ''`);
     assert(secondToastAt < 3000 && secondToastShown.includes('已锁定') && keptToast.includes('已锁定'), '后一条提示不会被前一条的计时器提前清掉', JSON.stringify({ secondToastAt, secondToastShown, keptToast }));
+    // --- 15. 两步验证码（1.3.3）：粘贴链接保存 → 详情里的验证码与参照实现一致 → 复制 → 锁定清理 → 搜索 → 编辑 → 备份往返 ---
+    // 参照实现写在测试里（BigInt 计数器，直接用 node:crypto），不调用应用里的模块。
+    // 密钥用 Google Authenticator 文档里的样例 JBSWY3DPEHPK3PXP，它解码后是 "Hello!\xde\xad\xbe\xef"。
+    const TOTP_SECRET = 'JBSWY3DPEHPK3PXP';
+    const TOTP_KEY = Buffer.from([0x48, 0x65, 0x6c, 0x6c, 0x6f, 0x21, 0xde, 0xad, 0xbe, 0xef]);
+    const TOTP_TITLE = 'E2E Issuer（e2e@example.com）'; // 名称留空时，由链接里的发行方和账户名填上
+    const refTotp = keyBytes => {
+      const counter = Buffer.alloc(8);
+      counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+      const hmac = crypto.createHmac('sha1', keyBytes).update(counter).digest();
+      return String((hmac.readUInt32BE(hmac.readUInt8(hmac.length - 1) & 15) & 0x7fffffff) % 1e6).padStart(6, '0');
+    };
+    // 系统剪贴板只能借系统工具来读；返回 null 表示这个平台上看不了。
+    const readClipboard = () => process.platform === 'win32'
+      ? spawnSync('powershell.exe', ['-NoProfile', '-Command', 'Get-Clipboard | Out-String'], { encoding: 'utf8' }).stdout.trim()
+      : null;
+    const remainingExpr = `Number((document.querySelector('.totp-code')?.title || '').match(/\\d+/)?.[0] || 0)`;
+    await unlockWith(MASTER);
+    await waitFor(`document.querySelector('.app-shell')`, 30000, '解锁');
+    await ev(nav('密码库'));
+    await waitFor(`document.querySelector('.page-heading button.primary')`, 5000, '密码库');
+    await ev(`document.querySelector('.page-heading button.primary').click(); 'ok'`);
+    await waitFor(`document.querySelector('.entry-form .totp-input input')`, 5000, '添加表单（带两步验证）');
+    const totpUri = `otpauth://totp/E2E%20Issuer:e2e%40example.com?secret=${TOTP_SECRET}&issuer=E2E%20Issuer`;
+    await ev(`(() => { const f = document.querySelector('.entry-form'); const q = s => f.querySelector(s); window.__set(q('input[placeholder="登录账号"]'), 'e2e@example.com'); window.__set(q('.password-input input'), 'TotpEntry#77y'); window.__set(q('.totp-input input'), ${JSON.stringify(totpUri)}); return 'ok'; })()`);
+    await shot('entry-form-totp');
+    // 粘贴后不离开输入框，直接点保存：保存前必须自己解析一遍。
+    await ev(`document.querySelector('.entry-form button.primary').click(); 'ok'`);
+    const rowSel = `[...document.querySelectorAll('.entry-row')].find(r => r.textContent.includes(${JSON.stringify(TOTP_TITLE)}))`;
+    await waitFor(`!!${rowSel}`, 8000, '带验证码的记录出现');
+    const stored = await ev(`window.safeVault.list().then(l => JSON.stringify(l.find(e => e.title === ${JSON.stringify(TOTP_TITLE)})?.totp))`);
+    assert(stored === JSON.stringify({ secret: TOTP_SECRET, algorithm: 'SHA1', digits: 6, period: 30 }), '链接里的密钥解析成规范设置后保存，名称由发行方和账户名填上', stored);
+    assert(await ev(`${rowSel}.querySelector('.entry-mark')?.textContent.includes('验证码')`), '记录行带验证码标记');
+    await ev(`${rowSel}.querySelector('button.entry-main').click(); 'ok'`);
+    await waitFor(`/^\\d{3} \\d{3}$/.test(document.querySelector('.totp-code')?.textContent || '')`, 8000, '详情面板显示 6 位验证码');
+    // 靠近周期末尾时等下一轮再比，免得比对途中跨过周期边界。
+    for (let i = 0; (await ev(remainingExpr)) <= 3 && i < 2; i++) await sleep(1500);
+    const shown = await ev(`(() => { const el = document.querySelector('.totp-code'); return { code: el.textContent.replace(' ', ''), remaining: Number(el.title.match(/\\d+/)[0]) }; })()`);
+    assert(shown.remaining > 3 && shown.code === refTotp(TOTP_KEY), '显示的验证码与参照实现一致', JSON.stringify(shown));
+    // 面板上方有标题、统计卡和筛选行，默认窗口高度下可用的地方不多：验证码必须不滚动就能看到。
+    const inView = await ev(`(() => { const r = document.querySelector('.totp-code').getBoundingClientRect(); return { bottom: Math.round(r.bottom), viewport: window.innerHeight, scrollY: window.scrollY }; })()`);
+    assert(inView.scrollY === 0 && inView.bottom <= inView.viewport, '验证码不用滚动就能看到', JSON.stringify(inView));
+    // 倒计时圆环的弧长要与剩余秒数对得上，最后 5 秒换成警示色。
+    const ring = await ev(`(() => { const c = document.querySelector('.totp-ring .left'); return { offset: Number(c.getAttribute('stroke-dashoffset')), dash: Number(c.getAttribute('stroke-dasharray')), remaining: Number(document.querySelector('.totp-code').title.match(/\\d+/)[0]), low: document.querySelector('.totp-ring').classList.contains('low') }; })()`);
+    const expectedOffset = ring.dash * (1 - ring.remaining / 30);
+    assert(Math.abs(ring.offset - expectedOffset) < 0.01 && ring.low === (ring.remaining <= 5), '倒计时圆环的弧长与剩余秒数一致', JSON.stringify({ ...ring, expectedOffset }));
+    const keyShown = await ev(`(() => { const b = document.querySelector('.totp-key b'); return { masked: b.classList.contains('masked'), text: b.textContent }; })()`);
+    assert(keyShown.masked && !keyShown.text.includes(TOTP_SECRET), '验证码密钥默认打码', JSON.stringify(keyShown));
+    await ev(`document.querySelector('.totp-key button[title="显示密钥"]').click(); 'ok'`);
+    assert(await ev(`document.querySelector('.totp-key b').textContent`) === TOTP_SECRET, '点“显示密钥”后看到明文');
+    await ev(`document.querySelector('.totp-key button[title="隐藏密钥"]').click(); 'ok'`);
+    // 读验证码和点复制在同一次页面调用里完成，保证比对的是点下去那一刻的验证码。
+    const copied = await ev(`(() => { const code = document.querySelector('.totp-code').textContent.replace(' ', ''); document.querySelector('.totp-row button[title="复制验证码"]').click(); return code; })()`);
+    if (process.platform === 'win32') {
+      // 提示条 2 秒多就消失，而读剪贴板要等 PowerShell 启动，所以先读提示条再读剪贴板。
+      const copyToast = await ev(`new Promise(r => setTimeout(() => r([...document.querySelectorAll('.toast')].map(t => t.textContent).join('|')), 300))`);
+      assert(copyToast.includes('验证码已复制') && copyToast.includes('30 秒'), '提示说明验证码已复制、30 秒后清空', copyToast);
+      const clip = readClipboard();
+      assert(clip === copied, '点复制后，系统剪贴板里是这 6 位验证码', JSON.stringify({ clip, copied }));
+    }
+    await shot('totp-detail-light');
+    await ev(`document.querySelector('.top-actions button.avatar').click(); 'ok'`);
+    await sleep(300);
+    await shot('totp-detail-dark');
+    await ev(`document.querySelector('.top-actions button.avatar').click(); 'ok'`);
+    await sleep(300);
+    // 锁定：界面上的验证码和密钥都不在了，剪贴板里的验证码立即清空。
+    await lockNow();
+    await waitFor(`document.querySelector('.auth-wrap')`, 5000, '锁定');
+    const lockState15 = await ev(`({ code: !!document.querySelector('.totp-code'), text: document.body.innerText })`);
+    assert(!lockState15.code && !lockState15.text.includes(TOTP_SECRET) && !lockState15.text.includes(copied), '锁定后界面上没有验证码和密钥', JSON.stringify({ code: lockState15.code }));
+    if (process.platform === 'win32') assert(readClipboard() === '', '锁定时立即清空剪贴板里的验证码', readClipboard());
+    // 搜索：能用“验证码”这个词找到，但密钥本身搜不到。
+    await unlockWith(MASTER);
+    await waitFor(`document.querySelector('.app-shell')`, 30000, '解锁');
+    const rowsFor = q => ev(`(() => { window.__set(document.querySelector('.search input'), ${JSON.stringify(q)}); return new Promise(r => setTimeout(() => r([...document.querySelectorAll('.entry-row .entry-info b')].map(b => b.textContent).join('|')), 300)); })()`);
+    const byKeyword = await rowsFor('验证码');
+    assert(byKeyword === TOTP_TITLE, '搜索“验证码”只列出带验证码的记录', byKeyword);
+    const bySecret = await rowsFor(TOTP_SECRET.slice(0, 8));
+    assert(bySecret === '', '密钥本身搜不到', bySecret);
+    await rowsFor('');
+    // 编辑：带着已有的设置；改成无效密钥后离开输入框会提示，保存被拦下；可以移除。
+    await ev(`${rowSel}.querySelector('.entry-actions button[title="编辑"]').click(); 'ok'`);
+    await waitFor(`document.querySelector('.entry-form .totp-input input')`, 5000, '编辑表单');
+    const editState = await ev(`({ value: document.querySelector('.entry-form .totp-input input').value, status: document.querySelector('.entry-form .totp-status')?.textContent || '' })`);
+    assert(editState.value === TOTP_SECRET && editState.status.includes('每 30 秒'), '编辑时带着已有的验证码设置', JSON.stringify(editState));
+    await ev(`(() => { const i = document.querySelector('.entry-form .totp-input input'); window.__set(i, 'not-a-key!'); i.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); return 'ok'; })()`);
+    await waitFor(`document.querySelector('.entry-form .totp-status.warn') !== null`, 5000, '无效密钥的提示');
+    await ev(`document.querySelector('.entry-form button.primary').click(); 'ok'`);
+    await sleep(700);
+    const stillOpen = await ev(`document.querySelector('.entry-form') !== null`);
+    const storedAfterReject = await ev(`window.safeVault.list().then(l => l.find(e => e.title === ${JSON.stringify(TOTP_TITLE)})?.totp?.secret)`);
+    assert(stillOpen && storedAfterReject === TOTP_SECRET, '无效密钥保存被拦下，库里的设置没变', JSON.stringify({ stillOpen, storedAfterReject }));
+    await ev(`document.querySelector('.entry-form .totp-clear').click(); 'ok'`);
+    await ev(`document.querySelector('.entry-form button.primary').click(); 'ok'`);
+    await waitFor(`!document.querySelector('.modal-backdrop')`, 8000, '移除验证码后保存');
+    assert(await ev(`window.safeVault.list().then(l => l.find(e => e.title === ${JSON.stringify(TOTP_TITLE)})?.totp === undefined)`), '移除后记录不再带验证码');
+    assert(!(await ev(`${rowSel}?.querySelector('.entry-mark') ?? null`)), '记录行的验证码标记随之消失');
+    // 备份往返：带上验证码导出 → 删掉这条记录 → 恢复，验证码设置跟着回来。
+    await ev(`window.safeVault.list().then(l => window.safeVault.save({ ...l.find(e => e.title === ${JSON.stringify(TOTP_TITLE)}), totp: { secret: ${JSON.stringify(TOTP_SECRET)} } }))`);
+    const totpId = await ev(`window.safeVault.list().then(l => l.find(e => e.title === ${JSON.stringify(TOTP_TITLE)}).id)`);
+    await ev(nav('设置'));
+    await waitFor(`document.querySelector('.backup-card input[placeholder="设置独立的备份口令"]')`, 5000, '设置页的备份卡片');
+    await ev(`window.__set(document.querySelector('.backup-card input[placeholder="设置独立的备份口令"]'), 'BackupPass!2026'); 'ok'`);
+    await ev(`[...document.querySelectorAll('.backup-actions button')].find(b => b.textContent.includes('导出加密备份')).click(); 'ok'`);
+    await waitFor(`[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('已导出'))`, 20000, '导出成功提示');
+    assert(!fs.readFileSync(backupFile, 'utf8').includes(TOTP_SECRET), '备份文件里没有验证码密钥明文');
+    await ev(`window.safeVault.remove(${JSON.stringify(totpId)}); 'ok'`);
+    await ev(`window.confirm = () => true; 'ok'`);
+    await ev(`window.__set(document.querySelector('.backup-card input[placeholder="输入创建备份时使用的口令"]'), 'BackupPass!2026'); 'ok'`);
+    const restoreBtn15 = `[...document.querySelectorAll('.backup-card button')].find(b => b.textContent.includes('选择备份文件并恢复'))`;
+    await waitUntil(`!${restoreBtn15}.disabled`, 8000, '恢复按钮可用');
+    await ev(`${restoreBtn15}.click(); 'ok'`);
+    await waitUntil(`[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('恢复成功')) || document.querySelector('.backup-card .error')`, 20000, '恢复结束');
+    const restored = await ev(`window.safeVault.list().then(l => JSON.stringify(l.find(e => e.id === ${JSON.stringify(totpId)})?.totp))`);
+    assert(restored === JSON.stringify({ secret: TOTP_SECRET, algorithm: 'SHA1', digits: 6, period: 30 }), '备份恢复后，验证码设置跟着回来', restored);
+    // --- 16. 1.3 之前的记录没有密码修改时间：详情里只显示“未知”，不断言原因 ---
+    // 这类记录现在只能来自旧数据和旧备份，应用自己已经造不出来，所以用一个辅助进程直接往测试保险箱里写一条。
+    const seeded = spawnSync(require('electron'), [path.join(ROOT, 'tests', 'legacy-seed.cjs')], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', SAFEVAULT_SEED_DIR: dataDir, SAFEVAULT_SEED_PW: MASTER }, encoding: 'utf8' });
+    assert(seeded.status === 0, '往测试保险箱里写入一条没有密码修改时间的旧记录', (seeded.stderr || '').slice(-400));
+    await ev(nav('密码库'));
+    await ev(`document.querySelector('.toolbar button[title="刷新"]').click(); 'ok'`);
+    const legacyRow = `[...document.querySelectorAll('.entry-row')].find(r => r.textContent.includes('E2E 旧记录'))`;
+    await waitFor(`!!${legacyRow}`, 8000, '旧记录出现在列表里');
+    await ev(`${legacyRow}.querySelector('button.entry-main').click(); 'ok'`);
+    await waitFor(`document.querySelector('.detail-panel')`, 5000, '旧记录的详情面板');
+    assert(await ev(fieldText('.detail-panel', '密码修改时间')) === '未知', '没有密码修改时间的旧记录只显示“未知”');
+    // 剪贴板 30 秒自动清理：复制后等满 30 秒再读。期间别的程序改过剪贴板就无从判断，只记录不判失败。
+    await ev(nav('密码库'));
+    await ev(`${rowSel}.querySelector('button.entry-main').click(); 'ok'`);
+    await waitFor(`document.querySelector('.totp-row button[title="复制验证码"]') !== null`, 8000, '详情面板的验证码');
+    await ev(`(() => { document.querySelector('.totp-row button[title="复制验证码"]').click(); return 'ok'; })()`);
+    await sleep(31500);
+    const clipLater = readClipboard();
+    if (clipLater === '') ok('复制 30 秒后剪贴板被清空');
+    else if (/^\d{6}$/.test(clipLater || '')) fail('复制 30 秒后剪贴板被清空', '剪贴板里仍是 6 位验证码');
+    else console.log('# 未判断“复制 30 秒后清空”：这个平台读不了剪贴板，或期间已被其他程序改动');
     ws.close();
   } finally {
     killApp();

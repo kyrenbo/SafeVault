@@ -3,6 +3,7 @@ import {ShieldCheck,LockKeyhole,Search,Plus,Globe,Mail,Briefcase,KeyRound,Settin
 import {analyze,checkPassword,parsePasswordList,type HealthReport,type HealthRule,type RuleId} from "./security/password-health";
 import categoryStyle from "../electron/category-style.json";
 import commonPasswordText from "./data/common-passwords.txt?raw";
+import {TotpField} from "./TotpField";
 // 常见密码字典随应用打包，检查全程在本机完成。
 const COMMON_PASSWORDS=parsePasswordList(commonPasswordText);
 const RULE_SHORT:Record<string,string>={common:"常见密码，很容易被猜中",short:"长度不足 12 位","similar-username":"和用户名太像","low-entropy":"字符组成太单一"};
@@ -124,7 +125,8 @@ function App(){
  const health=useMemo(()=>analyze(entries,{commonPasswords:COMMON_PASSWORDS}),[entries]);
  const flagged=Object.values(health.perEntry).filter(h=>h.length>0).length;
  const ruleById=new Map<string,HealthRule>(health.rules.map(r=>[r.id,r]));
- const filtered=useMemo(()=>entries.filter(x=>(category==="全部"||x.category===category)&&(tagFilter===null||(x.tags||[]).includes(tagFilter))&&(ruleFilter===null||(health.perEntry[x.id]||[]).includes(ruleFilter))&&[x.title,x.username,x.url,(x.tags||[]).join(" ")].join(" ").toLowerCase().includes(query.toLowerCase())),[entries,health,category,query,tagFilter,ruleFilter]);
+ // 带验证码的记录可以用“验证码”这个词搜到；密钥本身不参与搜索。
+ const filtered=useMemo(()=>entries.filter(x=>(category==="全部"||x.category===category)&&(tagFilter===null||(x.tags||[]).includes(tagFilter))&&(ruleFilter===null||(health.perEntry[x.id]||[]).includes(ruleFilter))&&[x.title,x.username,x.url,(x.tags||[]).join(" "),...(x.totp?["验证码"]:[])].join(" ").toLowerCase().includes(query.toLowerCase())),[entries,health,category,query,tagFilter,ruleFilter]);
  const allTags=useMemo(()=>[...new Set(entries.flatMap(x=>x.tags||[]))].sort(),[entries]);
  const knownNames=new Set(cats.map(c=>c.name));
  const orphanCats=[...new Set(entries.map(x=>x.category).filter(c=>!knownNames.has(c)))];
@@ -176,6 +178,7 @@ function App(){
           <CategoryTile {...catStyle}/>
           <span className="entry-info"><b>{item.title}</b><span>{item.username||item.url||"未填写账号"}</span></span>
           {hits.length>0&&<span className="entry-flag" title={`有 ${hits.length} 项安全提示，详情见安全检查`}><ShieldAlert size={14}/>有安全提示</span>}
+          {item.totp&&<span className="entry-mark" title="这条记录带两步验证码"><ShieldCheck size={14}/>验证码</span>}
           <span className="category-tag cat-tag" style={catVars(catStyle.color)}>{item.category}</span>
          </button>
          <div className="entry-actions">
@@ -188,12 +191,14 @@ function App(){
       </div>
       {selectedEntry&&<aside className="detail-panel">
        <div className="detail-head"><div><small>账号详情</small><h2>{selectedEntry.title}</h2></div><button className="icon-button" title="关闭详情" onClick={()=>setSelectedId(null)}><X size={17}/></button></div>
+       {/* 两步验证码放在面板最上面：这是打开详情最常看的内容，默认窗口高度下不用滚动就能看到。 */}
+       {selectedEntry.totp&&<TotpField key={selectedEntry.id} id={selectedEntry.id} config={selectedEntry.totp} onCopied={()=>notify("验证码已复制，30 秒后自动清空")}/>}
        <div className="detail-logo"><ShieldCheck size={25}/></div>
        <div className="detail-field"><small>用户名 / 邮箱</small><b>{selectedEntry.username||"未填写"}</b>{selectedEntry.username&&<button title="复制用户名" onClick={()=>copy(selectedEntry.username)}><Copy size={14}/></button>}</div>
        <div className="detail-field"><small>密码</small><b className="secret">{showPassword?selectedEntry.password:"••••••••••••"}</b><button type="button" title={showPassword?"隐藏密码":"显示密码"} onClick={()=>setShowPassword(!showPassword)}>{showPassword?<EyeOff size={14}/>:<Eye size={14}/>}</button><button type="button" title="复制密码" onClick={()=>copy(selectedEntry.password)}><Copy size={14}/></button></div>
        <div className="detail-field"><small>网址</small><b>{selectedEntry.url||"未填写"}</b></div>
       <div className="detail-field"><small>分类</small><b className="cat-text" style={catVars(styleOf(selectedEntry.category).color)}><i className="chip-dot"/>{selectedEntry.category}</b></div>
-      <div className="detail-field"><small>密码修改时间</small><b>{selectedEntry.passwordChangedAt?new Date(selectedEntry.passwordChangedAt).toLocaleDateString():"未知（这条记录创建于加入修改时间之前）"}</b></div>
+      <div className="detail-field"><small>密码修改时间</small><b>{selectedEntry.passwordChangedAt?new Date(selectedEntry.passwordChangedAt).toLocaleDateString():"未知"}</b></div>
       <div className="detail-field"><small>安全提示</small>{selectedHits.length===0?<b>{selectedEntry.password?"未发现问题":"未填写密码"}</b>:<b className="detail-hints">{selectedHits.map(r=><span key={r} className={`tag-chip static sev-${ruleById.get(r)?.severity}`}>{ruleById.get(r)?.title}</span>)}</b>}</div>
       {(selectedEntry.tags||[]).length>0&&<div className="detail-field"><small>标签</small><b className="detail-tags">{selectedEntry.tags!.map(t=><span key={t} className="tag-chip static">#{t}</span>)}</b></div>}
        <div className="detail-notes"><small>备注</small><p>{selectedEntry.notes||"暂无备注"}</p></div>
@@ -269,20 +274,58 @@ function EntryForm({initial,categories,onSave,onCancel}:{initial:Entry|null;cate
  const [v,setV]=useState<Partial<Entry>>(initial||{title:"",username:"",password:"",url:"",category:catNames[0]||"网站",notes:"",favorite:false,tags:[]});
  const [visible,setVisible]=useState(false); const [err,setErr]=useState("");
  const [tagInput,setTagInput]=useState("");
+ // 两步验证（可选）：输入框里可以填 otpauth:// 链接或 Base32 密钥。totp 是解析后的设置；
+ // 输入框里的文本与已解析设置的密钥相同时不再解析，这样编辑已有记录时，链接带来的算法、位数、周期不会丢。
+ const [totp,setTotp]=useState<TotpConfig|undefined>(initial?.totp);
+ const [totpText,setTotpText]=useState(initial?.totp?.secret||"");
+ const [totpVisible,setTotpVisible]=useState(false); const [totpErr,setTotpErr]=useState("");
+ const [saving,setSaving]=useState(false);
  // 用生成器填入 20 位强密码，并显示明文方便确认；想隐藏可再点眼睛按钮。
  const fillGenerated=async()=>{const p=await window.safeVault.generate({length:20,symbols:true});set("password",p);setVisible(true);};
  const set=(k:keyof Entry,val:any)=>setV(p=>({...p,[k]:val}));
  const addTag=()=>{const t=tagInput.trim().slice(0,40);setTagInput("");if(!t)return;const cur=v.tags||[];if(cur.length>=8){setErr("最多 8 个标签。");return;}if(cur.includes(t)){setErr("标签已存在。");return;}setErr("");set("tags",[...cur,t]);};
  const removeTag=(t:string)=>set("tags",(v.tags||[]).filter(x=>x!==t));
- return <form className="entry-form" onSubmit={e=>{e.preventDefault();if(!v.title?.trim()||!v.password){setErr("名称和密码为必填项。");return;}onSave(v);}}>
+ // 解析输入框里的内容。链接带有发行方和账户名，名称还空着时用它们填上（随返回值带出）。
+ async function applyTotpText():Promise<{config:TotpConfig|undefined;name:string}>{
+  const text=totpText.trim();
+  setTotpErr("");
+  if(!text){setTotp(undefined);return {config:undefined,name:""};}
+  if(totp&&text===totp.secret)return {config:totp,name:""};
+  const parsed=await window.safeVault.totpParse(text);
+  setTotp(parsed);setTotpText(parsed.secret);
+  const name=parsed.issuer?(parsed.accountName?`${parsed.issuer}（${parsed.accountName}）`:parsed.issuer):parsed.accountName;
+  return {config:parsed,name};
+ }
+ async function submit(e:React.FormEvent){
+  e.preventDefault();
+  setSaving(true);setErr("");
+  try{
+   // 保存前先解析一遍：粘贴后直接点保存时，离开输入框触发的解析可能还没完成。
+   const {config,name}=await applyTotpText();
+   if(name&&!v.title?.trim())set("title",name);
+   const next={...v,totp:config,title:v.title?.trim()?v.title:(name||v.title)};
+   if(!next.title?.trim()||!next.password){setErr("名称和密码为必填项。");return;}
+   onSave(next);
+  }catch(e:any){setTotpErr(e.message||"无法识别验证码密钥。");}
+  finally{setSaving(false);}
+ }
+ return <form className="entry-form" onSubmit={submit}>
   <label>名称 <input autoFocus value={v.title||""} onChange={e=>set("title",e.target.value)} placeholder="例如：Google"/></label>
   <div className="form-grid"><label>分类<div className="cat-select"><CategoryTile {...(categories.find(c=>c.name===v.category)??ORPHAN_STYLE)} size={18}/><select value={v.category||catNames[0]||"网站"} onChange={e=>set("category",e.target.value)}>{(v.category&&!catNames.includes(v.category)?[v.category]:[]).concat(catNames).map(c=><option key={c}>{c}</option>)}</select></div></label><label>网址<input value={v.url||""} onChange={e=>set("url",e.target.value)} placeholder="https://example.com"/></label></div>
   <label>用户名 / 邮箱<input value={v.username||""} onChange={e=>set("username",e.target.value)} placeholder="登录账号"/></label>
   <label>密码<div className="password-input"><input type={visible?"text":"password"} value={v.password||""} onChange={e=>set("password",e.target.value)} placeholder="输入密码"/><button type="button" className="generate" title="用生成器换一个强密码（20 位，含特殊字符）" onClick={fillGenerated}><RefreshCw size={17}/></button><button type="button" onClick={()=>setVisible(!visible)}>{visible?<EyeOff size={17}/>:<Eye size={17}/>}</button></div><PasswordHint password={v.password||""} username={v.username||""}/></label>
+  <label>两步验证（可选）
+   <div className="password-input totp-input">
+    <input type={totpVisible?"text":"password"} value={totpText} autoComplete="off" spellCheck={false} onChange={e=>setTotpText(e.target.value)} onBlur={()=>{applyTotpText().catch(e=>setTotpErr(e.message||"无法识别验证码密钥。"));}} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();applyTotpText().catch(e=>setTotpErr(e.message||"无法识别验证码密钥。"));}}} placeholder="粘贴 otpauth:// 链接，或输入验证码密钥"/>
+    {totpText&&<button type="button" className="totp-clear" title="移除验证码" onClick={()=>{setTotpText("");setTotp(undefined);setTotpErr("");}}><X size={16}/></button>}
+    <button type="button" title={totpVisible?"隐藏密钥":"显示密钥"} onClick={()=>setTotpVisible(!totpVisible)}>{totpVisible?<EyeOff size={17}/>:<Eye size={17}/>}</button>
+   </div>
+   {totpErr?<div className="totp-status warn"><ShieldAlert size={14}/>{totpErr}</div>:totp?<div className="totp-status ok"><ShieldCheck size={14}/>已设置：{totp.algorithm} · {totp.digits} 位 · 每 {totp.period} 秒更新</div>:null}
+  </label>
   <label>标签<div className="tag-editor">{(v.tags||[]).map(t=><button key={t} type="button" className="tag-chip static removable" title="点击移除标签" onClick={()=>removeTag(t)}>#{t}<X size={12}/></button>)}<input value={tagInput} onChange={e=>setTagInput(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"||e.key===","){e.preventDefault();addTag();}}} placeholder={(v.tags||[]).length?"再添加一个标签（回车确认）":"添加标签，如：工作 / 邮箱（回车确认）"} maxLength={40}/></div></label>
   <label>备注<textarea value={v.notes||""} onChange={e=>set("notes",e.target.value)} rows={3} placeholder="可选备注"/></label>
   <label className="check-option"><input type="checkbox" checked={!!v.favorite} onChange={e=>set("favorite",e.target.checked)}/>加入收藏</label>
-  {err&&<div className="error">{err}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={onCancel}>取消</button><button className="primary">保存密码</button></div>
+  {err&&<div className="error">{err}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={onCancel}>取消</button><button className="primary" disabled={saving}>保存密码</button></div>
  </form>
 }
 // 表单里实时给出的密码提示：只做与历史无关的四项检查，命中时说明原因，全部通过时给一句确认。

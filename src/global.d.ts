@@ -12,12 +12,15 @@ declare global {
       renameCategory:(oldName:string,newName:string)=>Promise<any>; deleteCategory:(name:string,moveTo:string)=>Promise<any>;
       setCategoryStyle:(name:string,patch:{icon?:CategoryIcon;color?:CategoryColor})=>Promise<any>; reorderCategories:(order:string[])=>Promise<any>;
       generate:(o:{length:number;symbols:boolean})=>Promise<string>; copy:(s:string)=>Promise<any>;
+      totpParse:(text:string)=>Promise<TotpConfig&{issuer:string;accountName:string}>; totpCode:(id:string)=>Promise<{code:string;remainingSeconds:number}>;
       exportBackup:(p:string)=>Promise<{ok?:boolean;canceled?:boolean;count?:number}>; importBackup:(p:string)=>Promise<{ok?:boolean;canceled?:boolean;count?:number;categoriesAdded?:number}>;
       backupInspect:()=>Promise<{canceled?:boolean;format?:string;version?:number;exportedAt?:string|null;entryCount?:number|null;file?:string}>; backupMeta:()=>Promise<{lastBackupAt?:string|null;history?:{file:string;count:number;exportedAt:string}[]}>;
       uiSettings:()=>Promise<{autoLockMinutes:number;minimizeToTray:boolean;globalShortcutEnabled:boolean;version:string;dataDir:string;shortcut:string}>; setUiSettings:(p:{autoLockMinutes?:number;minimizeToTray?:boolean;globalShortcutEnabled?:boolean})=>Promise<{autoLockMinutes:number;minimizeToTray:boolean;globalShortcutEnabled:boolean;version:string;dataDir:string;shortcut:string}>;
     }
   }
-  interface Entry { id:string; title:string; username:string; password:string; url:string; category:string; notes:string; favorite:boolean; tags?:string[]; createdAt:string; updatedAt:string; passwordChangedAt?:number; }
+  interface Entry { id:string; title:string; username:string; password:string; url:string; category:string; notes:string; favorite:boolean; tags?:string[]; createdAt:string; updatedAt:string; passwordChangedAt?:number; totp?:TotpConfig; }
+  // 两步验证码设置（RFC 6238）：密钥是规范写法的 Base32 文本（大写、不带填充）。
+  interface TotpConfig { secret:string; algorithm:"SHA1"|"SHA256"|"SHA512"; digits:6|8; period:number; }
   // 图标和颜色的可选值与 electron/category-style.json 一一对应。
   type CategoryIcon="globe"|"mail"|"users"|"briefcase"|"credit-card"|"folder-open"|"key-round"|"server"|"cloud"|"code"|"smartphone"|"gamepad"|"shopping-cart"|"home"|"wifi"|"car"|"plane"|"heart"|"graduation-cap"|"music"|"film"|"book-open"|"building2"|"tag";
   type CategoryColor="grey"|"green"|"teal"|"sky"|"blue"|"indigo"|"purple"|"pink"|"orange"|"amber";

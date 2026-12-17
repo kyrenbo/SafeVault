@@ -182,3 +182,25 @@ button.stat-card:hover{border-color:var(--c-border-accent)}
 /* 卡片里“输入框占满整行”的规则会连主题选项里的单选按钮一起撑开，把文字挤成一个字一行；这里让它们恢复原样 */
 .theme-options label{flex-direction:row;white-space:nowrap}
 .theme-options input{width:auto;height:auto;margin:0;flex:none}
+/* 两步验证码（1.3.3）：详情面板里的验证码、倒计时圆环和打码的密钥；记录行的标记；表单里的两步验证输入 */
+.totp-row{position:relative;display:flex;align-items:center;gap:10px;margin-top:7px}
+.totp-row .totp-ring{flex:none;transform:rotate(-90deg)}
+.totp-ring circle{fill:none;stroke-width:2.5}
+.totp-ring .track{stroke:var(--c-border)}
+.totp-ring .left{stroke:var(--c-accent);stroke-linecap:round;transition:stroke-dashoffset .3s linear}
+.totp-ring.low .left{stroke:var(--c-warn-text)}
+.totp-row .totp-code{margin:0;font-size:var(--font-2xl);font-weight:650;letter-spacing:1px;color:var(--c-text-strong);font-variant-numeric:tabular-nums}
+.totp-row .totp-error{font-size:var(--font-xs);font-weight:500;color:var(--c-danger-text)}
+.totp-row button,.totp-key button{position:static;display:inline-flex;border:0;background:transparent;color:var(--c-text-3);padding:5px;cursor:pointer}
+.totp-row button:hover,.totp-key button:hover{color:var(--c-text)}
+.totp-key{position:relative;display:flex;align-items:center;gap:6px;margin:8px -27px 0 0}
+.totp-key b{flex:1;margin:0;font-size:var(--font-xs);font-weight:500;color:var(--c-text-3)}
+.totp-key b.masked{letter-spacing:2px}
+.totp-key b.revealed{color:var(--c-text-2);font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+.entry-info .entry-mark{display:inline-flex;align-items:center;gap:4px;color:var(--c-text-3)}
+.entry-info .entry-flag+.entry-mark{margin-left:10px}
+.entry-form .totp-input input{padding-right:76px!important}
+.entry-form .totp-input .totp-clear{right:38px}
+.totp-status{display:flex;align-items:center;gap:6px;font-size:var(--font-xs);margin-top:7px}
+.totp-status.ok{color:var(--c-green)}
+.totp-status.warn{color:var(--c-danger-text)}

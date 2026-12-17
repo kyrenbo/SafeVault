@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld("safeVault", {
   reorderCategories: order => invoke("categories:reorder", order),
   generate: o => invoke("password:generate", o),
   copy: s => invoke("clipboard:copy", s),
+  totpParse: text => invoke("totp:parse", text),
+  totpCode: id => invoke("totp:code", id),
   exportBackup: p => invoke("backup:export", p),
   importBackup: p => invoke("backup:import", p),
   backupInspect: () => invoke("backup:inspect"),

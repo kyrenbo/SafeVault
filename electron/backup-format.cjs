@@ -1,5 +1,8 @@
 // 备份格式版本：第 1 版只有记录；第 2 版（1.3.2 起）是记录加分类列表（名称、是否内置、图标、颜色）。
 // 新版本两种都能恢复；1.3.1 及更早的版本打不开第 2 版备份。
+// 1.3.3 起记录可以带两步验证码设置（可选字段，版本号不变）。
+// 1.3.2 能打开并恢复带它的备份，设置也原样保留，只是看不到；但在 1.3.2 里保存过这类记录后，设置会丢失（已用 1.3.2 的代码实测）。
+const { isCanonicalTotpConfig } = require("./totp.cjs");
 const BACKUP_FORMAT = "SAFEVAULT_BACKUP";
 const BACKUP_VERSION = 2;
 const SUPPORTED_VERSIONS = Object.freeze([1, 2]);
@@ -65,6 +68,8 @@ function validateBackupPayload(payload) {
     if (entry.updatedAt !== undefined && !isValidIsoDate(entry.updatedAt)) throw new Error("备份记录更新时间无效。");
     // 1.3：可选的密码最后修改时间（ms 时间戳）；旧备份没有该字段照常有效。
     if (entry.passwordChangedAt !== undefined && !(Number.isSafeInteger(entry.passwordChangedAt) && entry.passwordChangedAt >= 0)) throw new Error("备份记录密码修改时间无效。");
+    // 1.3.3：可选的两步验证码设置；旧备份没有该字段照常有效。恢复时原样入库，所以这里要求它已是规范写法。
+    if (entry.totp !== undefined && !isCanonicalTotpConfig(entry.totp)) throw new Error("备份记录的验证码设置无效。");
   }
   return payload.entries;
 }
