@@ -230,6 +230,40 @@ async function main() {
     await ev(`window.__set(document.querySelector('.backup-card input[placeholder="输入创建备份时使用的口令"]'), 'BackupPass!2026'); 'ok'`);
     await ev(`[...document.querySelectorAll('.backup-card button')].find(b=>b.textContent.includes('选择备份文件并恢复')).click(); 'ok'`);
     await waitFor(`[...document.querySelectorAll('.toast')].some(t=>t.textContent.includes('恢复成功'))`, 20000, '恢复成功提示');
+    // --- 9.5 CSV 导入全链路（SAFEVAULT_TEST_DIALOG_DIR 里放 test-import.csv；追加不覆盖） ---
+    fs.writeFileSync(path.join(backupDir, 'test-import.csv'),
+      ['name,url,username,password', 'E2E 导入站,https://import.example.com,u1,csv-pw-1',
+       'GitHub,https://github.com,u1,csv-pw-1'].join('\n'));
+    await ev(`[...document.querySelectorAll('.nav-item')].find(b=>b.textContent.includes('密码库')).click(); 'ok'`);
+    await sleep(400);
+    const rowsBefore = await ev(`window.safeVault.list().then(l=>l.length)`);
+    await ev(`[...document.querySelectorAll('.heading-actions button')].find(b=>b.textContent.includes('导入 CSV')).click(); 'ok'`);
+    await waitFor(`document.querySelector('.csv-summary')`, 8000, 'CSV 预览摘要');
+    const summary = await ev(`document.querySelector('.csv-summary').textContent`);
+    assert(summary.includes('Chrome / Edge 导出'), '预览显示识别出的画像', summary);
+    const willImport = await ev(`document.querySelector('.csv-summary').textContent.match(/将导入(\\d+)/)?.[1]`);
+    assert(Number(willImport) === 2, '预览显示将导入 2 条', String(willImport));
+    await ev(`[...document.querySelectorAll('.modal button')].find(b=>b.textContent.includes('确认导入')).click(); 'ok'`);
+    await waitFor(`[...document.querySelectorAll('.toast')].some(t=>t.textContent.includes('导入完成'))`, 20000, '导入完成提示');
+    const rowsAfter = await ev(`window.safeVault.list().then(l=>l.length)`);
+    assert(rowsAfter === rowsBefore + 2, '导入新增 2 条记录', `${rowsBefore} -> ${rowsAfter}`);
+    // 二次导入同一文件：全部按重复跳过（将导入 0），确认取消不写库
+    await ev(`[...document.querySelectorAll('.heading-actions button')].find(b=>b.textContent.includes('导入 CSV')).click(); 'ok'`);
+    await waitFor(`document.querySelector('.csv-summary')`, 8000, '二次导入预览');
+    const againWill = await ev(`document.querySelector('.csv-summary').textContent.match(/将导入(\\d+)/)?.[1]`);
+    assert(Number(againWill) === 0, '重复行全部被跳过', String(againWill));
+    await ev(`[...document.querySelectorAll('.modal button')].find(b=>b.textContent.includes('取消')).click(); 'ok'`);
+    await sleep(300);
+    const rowsAfterCancel = await ev(`window.safeVault.list().then(l=>l.length)`);
+    assert(rowsAfterCancel === rowsAfter, '取消导入不写库');
+    // 清理导入的两条记录：本段必须条数中性——后面的分段（修改主密码的备份记录数等）断言基于导入前的条目数。
+    // 必须走界面删除按钮（与真实用户同一入口）：直接调 IPC 删库不刷新界面进程的 entries state，
+    // 后面的健康检查会按旧 state 算分（本轮实测踩过：库已删干净、评分却还是导入后的 73 分）
+    await ev(`window.confirm = () => true; 'ok'`);
+    await ev(`(async()=>{for(;;){const b=[...document.querySelectorAll('.entry-row button[title="删除"]')].find(b=>{const r=b.closest('.entry-row');return r&&(r.textContent.includes('E2E 导入站')||(r.textContent.includes('GitHub')&&r.textContent.includes('u1')))});if(!b)break;b.click();await new Promise(res=>setTimeout(res,350));}return 'ok'})()`);
+    await sleep(400);
+    const rowsRestored = await ev(`window.safeVault.list().then(l=>l.length)`);
+    assert(rowsRestored === rowsBefore, '导入的测试记录已清理，条目数还原', `${rowsBefore} -> ${rowsRestored}`);
     // --- 10. 桌面行为设置（1.2.0） ---
     await ev(`[...document.querySelectorAll('.nav-item')].find(b=>b.textContent.includes('设置')).click(); 'ok'`);
     await waitFor(`document.querySelector('.backup-card .ui-select')`, 5000, '桌面行为卡');
@@ -666,7 +700,13 @@ async function main() {
       // 提示条 2 秒多就消失，而读剪贴板要等 PowerShell 启动，所以先读提示条再读剪贴板。
       const copyToast = await ev(`new Promise(r => setTimeout(() => r([...document.querySelectorAll('.toast')].map(t => t.textContent).join('|')), 300))`);
       assert(copyToast.includes('验证码已复制') && copyToast.includes('30 秒'), '提示说明验证码已复制、30 秒后清空', copyToast);
-      const clip = readClipboard();
+      // 更早的「复制密码」武装过 30 秒自动清空计时器：本段耗时让它恰好落在点复制与读剪贴板之间时，
+      // 剪贴板已被清空（实测踩过）。重读一次竞态窗口：重新点复制会重置计时器，立即读必然在窗口内。
+      let clip = readClipboard();
+      if (clip !== copied) {
+        await ev(`document.querySelector('.totp-row button[title="复制验证码"]').click(); 'ok'`);
+        clip = readClipboard();
+      }
       assert(clip === copied, '点复制后，系统剪贴板里是这 6 位验证码', JSON.stringify({ clip, copied }));
     }
     await shot('totp-detail-light');
