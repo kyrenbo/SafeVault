@@ -15,6 +15,8 @@ declare global {
       totpParse:(text:string)=>Promise<TotpConfig&{issuer:string;accountName:string}>; totpCode:(id:string)=>Promise<{code:string;remainingSeconds:number}>;
       exportBackup:(p:string)=>Promise<{ok?:boolean;canceled?:boolean;count?:number}>; importBackup:(p:string)=>Promise<{ok?:boolean;canceled?:boolean;count?:number;categoriesAdded?:number}>;
       backupInspect:()=>Promise<{canceled?:boolean;format?:string;version?:number;exportedAt?:string|null;entryCount?:number|null;file?:string}>; backupMeta:()=>Promise<{lastBackupAt?:string|null;history?:{file:string;count:number;exportedAt:string}[]}>;
+      csvPreview:()=>Promise<{canceled?:boolean;file?:string;profile?:string;total?:number;willImport?:number;duplicateCount?:number;skippedCount?:number;warnings?:number;categoriesCount?:number}>;
+      csvRun:()=>Promise<{canceled?:boolean;imported?:number;categoriesAdded?:number;duplicateCount?:number;skippedCount?:number;warnings?:number}>;
       uiSettings:()=>Promise<{autoLockMinutes:number;minimizeToTray:boolean;globalShortcutEnabled:boolean;version:string;dataDir:string;shortcut:string}>; setUiSettings:(p:{autoLockMinutes?:number;minimizeToTray?:boolean;globalShortcutEnabled?:boolean})=>Promise<{autoLockMinutes:number;minimizeToTray:boolean;globalShortcutEnabled:boolean;version:string;dataDir:string;shortcut:string}>;
     }
   }
