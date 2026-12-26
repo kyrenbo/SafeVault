@@ -8,6 +8,7 @@ const { encryptObject: encryptWithKey, decryptObject: decryptWithKey } = require
 const { listCategories, createCategory, renameCategory, deleteCategory, setCategoryStyle, reorderCategories } = require("./categories.cjs");
 const { writeBackupFile, inspectBackupFile, restoreBackupFile } = require("./backup.cjs");
 const { listEntries, findEntry, saveEntry } = require("./entries.cjs");
+const { MAX_IMPORT_ROWS, parseCsv, detectProfile, mapRows, planImport, importCsvEntries } = require("./csv-import.cjs");
 const { parseTotpInput, totpAt } = require("./totp.cjs");
 const { deriveMasterKey, verifierOf, changeMasterPassword } = require("./vault-password.cjs");
 
@@ -137,6 +138,49 @@ async function pickOpenPath() {
   }
   return dialog.showOpenDialog(win, { title:"恢复加密备份", properties:["openFile"], filters:[{name:"SafeVault 加密备份",extensions:["svbackup"]}] });
 }
+// CSV 导入的文件选择。与备份共用 SAFEVAULT_TEST_DIALOG_DIR 打桩：测试目录里放 test-import.csv 即被选中。
+async function pickCsvPath() {
+  if (TEST_DIALOG_DIR) {
+    const p = path.join(TEST_DIALOG_DIR, "test-import.csv");
+    return fs.existsSync(p) ? { canceled: false, filePaths: [p] } : { canceled: true };
+  }
+  return dialog.showOpenDialog(win, { title:"导入 CSV（Chrome / Bitwarden / 通用表头）", properties:["openFile"], filters:[{name:"CSV",extensions:["csv"]}] });
+}
+// CSV 明文只在主进程内存走完 读取→解析→规划→（确认后）事务写入；界面进程只拿到统计数字，拿不到行内容。
+// 预览与执行是两次独立的「选文件→解析」：不做跨对话框状态传递，文件在两次之间被改动就以改动后的为准。
+function runCsvStage(filePath) {
+  requireUnlocked();
+  let text;
+  try { text = fs.readFileSync(filePath, "utf8"); } catch { throw new Error("无法读取 CSV 文件。"); }
+  const rows = parseCsv(text);
+  if (!rows.length) throw new Error("CSV 文件是空的。");
+  if (rows.length - 1 > MAX_IMPORT_ROWS) throw new Error(`单次最多导入 ${MAX_IMPORT_ROWS} 行，请拆分文件后再试。`);
+  const mapped = mapRows(rows[0], rows.slice(1));
+  const existing = listEntries(db, vaultKey).map(e => ({ title: e.title, username: e.username, password: e.password }));
+  const { toImport, duplicateCount } = planImport(existing, mapped.entries);
+  return {
+    profile: detectProfile(rows[0]), total: rows.length - 1,
+    entries: toImport, duplicateCount,
+    skippedCount: mapped.skipped.length, warnings: mapped.warnings,
+    categoriesCount: new Set(toImport.map(e => (e.category || "").trim()).filter(Boolean)).size,
+  };
+}
+async function previewCsvImport() {
+  const r = await pickCsvPath();
+  if (r.canceled || !r.filePaths?.[0]) return { canceled: true };
+  const s = runCsvStage(r.filePaths[0]);
+  return { canceled: false, file: path.basename(r.filePaths[0]), profile: s.profile, total: s.total,
+           willImport: s.entries.length, duplicateCount: s.duplicateCount,
+           skippedCount: s.skippedCount, warnings: s.warnings, categoriesCount: s.categoriesCount };
+}
+async function runCsvImport() {
+  const r = await pickCsvPath();
+  if (r.canceled || !r.filePaths?.[0]) return { canceled: true };
+  const stage = runCsvStage(r.filePaths[0]);
+  const stats = importCsvEntries(db, vaultKey, stage.entries);
+  return { canceled: false, imported: stats.imported, categoriesAdded: stats.categoriesAdded,
+           duplicateCount: stage.duplicateCount, skippedCount: stage.skippedCount, warnings: stage.warnings };
+}
 // 备份元数据（加密存于 vault_meta，仅元数据不含口令）：最近导出时间 + 最多 10 条导出历史。
 function recordBackupMeta(filePath, count) {
   const row = db.prepare("SELECT nonce,ciphertext,tag FROM vault_meta WHERE key='backup-meta'").get();
@@ -256,6 +300,8 @@ app.whenReady().then(() => {
   ipcMain.handle("backup:import", (_,p) => importEncryptedBackup(p));
   ipcMain.handle("backup:inspect", () => inspectBackup());
   ipcMain.handle("backup:meta", () => getBackupMeta());
+  ipcMain.handle("csv:preview", () => previewCsvImport());
+  ipcMain.handle("csv:run", () => runCsvImport());
   ipcMain.handle("clipboard:copy", (_,s) => copyToClipboard(s));
   ipcMain.handle("ui:get", () => ({ ...uiSettings, version: app.getVersion(), dataDir: app.getPath("userData"), shortcut: applyGlobalShortcut() }));
   ipcMain.handle("ui:set", (_, patch) => {

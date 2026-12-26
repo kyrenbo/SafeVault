@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useRef,useState} from "react";
-import {ShieldCheck,LockKeyhole,Search,Plus,Globe,Mail,Briefcase,KeyRound,Settings,LogOut,Eye,EyeOff,Copy,Edit3,Trash2,Star,MoreHorizontal,ShieldAlert,Check,RefreshCw,X,ChevronRight,LayoutDashboard,FolderLock,Activity,Sun,Moon,Users,CreditCard,FolderOpen,Server,Cloud,Code,Smartphone,Gamepad2,ShoppingCart,Home,Wifi,Car,Plane,Heart,GraduationCap,Music,Film,BookOpen,Building2,Tag,GripVertical,Palette,type LucideIcon} from "lucide-react";
+import {ShieldCheck,LockKeyhole,Search,Plus,Globe,Mail,Briefcase,KeyRound,Settings,LogOut,Eye,EyeOff,Copy,Edit3,Trash2,Star,MoreHorizontal,ShieldAlert,Check,RefreshCw,X,ChevronRight,LayoutDashboard,FolderLock,Activity,Sun,Moon,Users,CreditCard,FolderOpen,Server,Cloud,Code,Smartphone,Gamepad2,ShoppingCart,Home,Wifi,Car,Plane,Heart,GraduationCap,Music,Film,BookOpen,Building2,Tag,GripVertical,Palette,Upload,type LucideIcon} from "lucide-react";
 import {analyze,checkPassword,parsePasswordList,type HealthReport,type HealthRule,type RuleId} from "./security/password-health";
 import categoryStyle from "../electron/category-style.json";
 import commonPasswordText from "./data/common-passwords.txt?raw";
@@ -40,6 +40,8 @@ function App(){
  const [backupPassword,setBackupPassword]=useState(""); const [restorePassword,setRestorePassword]=useState(""); const [backupBusy,setBackupBusy]=useState(false);
  const [backupMeta,setBackupMeta]=useState<{lastBackupAt?:string|null;history?:{file:string;count:number;exportedAt:string}[]}|null>(null);
  const [inspectInfo,setInspectInfo]=useState<{format?:string;version?:number;exportedAt?:string|null;entryCount?:number|null;file?:string}|null>(null);
+ const [csvInfo,setCsvInfo]=useState<{file?:string;profile?:string;total?:number;willImport?:number;duplicateCount?:number;skippedCount?:number;warnings?:number;categoriesCount?:number}|null>(null);
+ const [csvBusy,setCsvBusy]=useState(false);
  const [ui,setUi]=useState<{autoLockMinutes:number;minimizeToTray:boolean;globalShortcutEnabled:boolean;version:string;dataDir:string;shortcut:string}|null>(null);
  const [generatorLength,setGeneratorLength]=useState(20); const [generatorSymbols,setGeneratorSymbols]=useState(true); const [generated,setGenerated]=useState("");
  async function refresh(){const s=await window.safeVault.status();setStatus(s);if(s.unlocked){setEntries(await window.safeVault.list());setCats(await window.safeVault.categories());setBackupMeta(await window.safeVault.backupMeta());}setUi(await window.safeVault.uiSettings());}
@@ -54,7 +56,7 @@ function App(){
   window.addEventListener("wheel",ping,{passive:true});
   window.addEventListener("touchstart",ping,{passive:true});
   const unsubscribe=window.safeVault.onLocked(async info=>{
-   setEntries([]);setSelectedId(null);setShowForm(false);setEditing(null);setGenerated("");setShowPassword(false);setRuleFilter(null);setPwDialog(false);setBackupPassword("");setRestorePassword("");
+   setEntries([]);setSelectedId(null);setShowForm(false);setEditing(null);setGenerated("");setShowPassword(false);setRuleFilter(null);setPwDialog(false);setBackupPassword("");setRestorePassword("");setCsvInfo(null);
    const s=await window.safeVault.status();setStatus(s);
    setTab("vault");
    notify(info.reason==="idle"?"因长时间无操作，保险箱已自动锁定":info.reason==="suspend"?"设备休眠，保险箱已自动锁定":"保险箱已锁定",3000);
@@ -77,6 +79,9 @@ function App(){
  async function exportBackup(){setError("");setBackupBusy(true);try{const r=await window.safeVault.exportBackup(backupPassword);if(r.ok){notify(`加密备份已导出（${r.count} 条记录）`);setBackupMeta(await window.safeVault.backupMeta());}setBackupPassword("");}catch(e:any){setError(e.message||"备份导出失败");}finally{setBackupBusy(false);}}
  async function importBackup(){if(!window.confirm("恢复备份将替换当前密码库中的全部记录。已有的分类会保留，备份里缺少的分类会补建。建议先导出当前备份，确定继续吗？"))return;setError("");setBackupBusy(true);try{const r=await window.safeVault.importBackup(restorePassword);if(r.ok){setSelectedId(null);await refresh();notify(r.categoriesAdded?`备份恢复成功（${r.count} 条记录，补建 ${r.categoriesAdded} 个分类）`:`备份恢复成功（${r.count} 条记录）`);}setRestorePassword("");}catch(e:any){setError(e.message||"备份恢复失败");}finally{setBackupBusy(false);}}
  async function inspectBackup(){setError("");setInspectInfo(null);setBackupBusy(true);try{const r=await window.safeVault.backupInspect();if(!r.canceled)setInspectInfo(r);}catch(e:any){setError(e.message||"读取备份信息失败");}finally{setBackupBusy(false);}}
+ // CSV 导入（追加不覆盖）：预览只拿统计，行内容不出主进程；确认后才真正写库。
+ async function csvPreview(){setError("");setCsvBusy(true);try{const r=await window.safeVault.csvPreview();if(!r.canceled)setCsvInfo(r);}catch(e:any){setError(e.message||"读取 CSV 失败");}finally{setCsvBusy(false);}}
+ async function csvRun(){setCsvBusy(true);try{const r=await window.safeVault.csvRun();if(!r.canceled){setCsvInfo(null);await refresh();notify(`导入完成：新增 ${r.imported} 条，跳过重复 ${r.duplicateCount} 条，补建分类 ${r.categoriesAdded} 个。源 CSV 是明文，确认无误后请删除。`);}}catch(e:any){setError(e.message||"导入失败");}finally{setCsvBusy(false);}}
  async function applyUi(patch:Partial<{autoLockMinutes:number;minimizeToTray:boolean;globalShortcutEnabled:boolean}>){try{setUi(await window.safeVault.setUiSettings(patch));}catch(e:any){setError(e.message||"设置保存失败");}}
  async function save(v:Partial<Entry>){await window.safeVault.save(v);setShowForm(false);setEditing(null);await refresh();notify("保存成功");}
  async function remove(id:string){if(!confirmDelete())return;await window.safeVault.remove(id);if(selectedId===id)setSelectedId(null);await refresh();notify("已删除");}
@@ -156,7 +161,7 @@ function App(){
   </aside>
   <main className="main"><header className="topbar"><div><div className="breadcrumb">保险箱 <ChevronRight size={14}/> <b>{tab==="vault"?"密码库":tab==="generator"?"密码生成器":tab==="security"?"安全检查":tab==="categories"?"分类管理":"设置"}</b></div></div><div className="top-actions"><span className="secure-pill"><span/>已加密</span><button className="avatar" title={resolvedTheme==="dark"?"切换到明亮主题":"切换到暗色主题"} onClick={()=>setTheme(resolvedTheme==="dark"?"light":"dark")}>{resolvedTheme==="dark"?<Sun size={17}/>:<Moon size={17}/>}</button><button className="avatar" title="锁定保险箱" onClick={lock}><LockKeyhole size={17}/></button></div></header>
    <div className="content">
-    {tab==="vault"&&<><div className="page-heading"><div><div className="eyebrow">YOUR DIGITAL SAFE</div><h1>密码库</h1><p>集中管理你的账号与密码，安全又省心。</p></div><button className="primary" onClick={()=>{setEditing(null);setShowForm(true)}}><Plus size={17}/>添加密码</button></div>
+    {tab==="vault"&&<><div className="page-heading"><div><div className="eyebrow">YOUR DIGITAL SAFE</div><h1>密码库</h1><p>集中管理你的账号与密码，安全又省心。</p></div><div className="heading-actions"><button className="secondary" disabled={csvBusy} onClick={csvPreview}><Upload size={17}/>导入 CSV</button><button className="primary" onClick={()=>{setEditing(null);setShowForm(true)}}><Plus size={17}/>添加密码</button></div></div>
      <div className="stats-grid">
       <div className="stat-card"><div className="stat-icon blue"><KeyRound/></div><div><small>已保存密码</small><strong>{entries.length}</strong><span>条记录</span></div></div>
       <div className="stat-card"><div className="stat-icon purple"><Star/></div><div><small>收藏项目</small><strong>{entries.filter(x=>x.favorite).length}</strong><span>个常用账号</span></div></div>
@@ -251,6 +256,21 @@ function App(){
   </main>
   {showForm&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setShowForm(false)}}><div className="modal"><div className="modal-head"><div><h2>{editing?"编辑密码":"添加密码"}</h2><p>记录会在本地加密后保存。</p></div><button className="icon-button" onClick={()=>setShowForm(false)}><X/></button></div>
    <EntryForm initial={editing} categories={cats} onSave={save} onCancel={()=>setShowForm(false)}/></div></div>}
+  {csvInfo&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setCsvInfo(null)}}><div className="modal"><div className="modal-head"><div><h2>导入 CSV</h2><p>确认导入前不会写库；CSV 里的行内容不会经过界面进程。</p></div><button className="icon-button" onClick={()=>setCsvInfo(null)}><X/></button></div>
+   <div className="entry-form">
+    <div className="csv-summary">
+     <div><small>识别画像</small><b>{{chrome:"Chrome / Edge 导出",bitwarden:"Bitwarden 导出",generic:"通用表头"}[csvInfo.profile as string]||csvInfo.profile}</b></div>
+     <div><small>数据行</small><b>{csvInfo.total}</b></div>
+     <div><small>将导入</small><b>{csvInfo.willImport}</b></div>
+     <div><small>跳过重复</small><b>{csvInfo.duplicateCount}</b></div>
+     <div><small>跳过行</small><b>{csvInfo.skippedCount}</b></div>
+     <div><small>将补建分类</small><b>{csvInfo.categoriesCount}</b></div>
+     {!!csvInfo.warnings&&<div><small>验证码无法解析</small><b>{csvInfo.warnings} 行按无验证码导入</b></div>}
+    </div>
+    <small>导入永远是追加，不会修改或删除已有记录；与现有记录完全一致的行会跳过。文件里的内容是明文，确认导入成功后请删除源文件。</small>
+    {error&&<div className="error">{error}</div>}
+    <div className="modal-actions"><button type="button" className="secondary" onClick={()=>setCsvInfo(null)}>取消</button><button className="primary" disabled={csvBusy} onClick={csvRun}>{csvBusy?"正在导入…":"确认导入"}</button></div>
+   </div></div></div>}
   {deletingCat&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setDeletingCat(null)}}><div className="modal"><div className="modal-head"><div><h2>删除分类「{deletingCat.name}」</h2><p>删除不可撤销。该分类下的记录会迁移到目标分类。</p></div><button className="icon-button" onClick={()=>setDeletingCat(null)}><X/></button></div><div className="entry-form"><label>迁移记录到<select value={deleteMoveTo} onChange={e=>setDeleteMoveTo(e.target.value)}>{cats.filter(c=>c.name!==deletingCat.name).map(c=><option key={c.name}>{c.name}</option>)}</select></label>{error&&<div className="error">{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={()=>setDeletingCat(null)}>取消</button><button type="button" className="secondary danger" onClick={doDeleteCat}><Trash2 size={15}/>删除并迁移</button></div></div></div></div>}
    {pwDialog&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setPwDialog(false)}}>
 <div className="modal">

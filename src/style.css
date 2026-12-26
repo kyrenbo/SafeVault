@@ -204,3 +204,10 @@ button.stat-card:hover{border-color:var(--c-border-accent)}
 .totp-status{display:flex;align-items:center;gap:6px;font-size:var(--font-xs);margin-top:7px}
 .totp-status.ok{color:var(--c-green)}
 .totp-status.warn{color:var(--c-danger-text)}
+
+/* CSV 导入（1.4.0）：标题栏按钮组 + 预览摘要格 */
+.heading-actions{display:flex;gap:10px;align-items:center;flex-shrink:0}
+.csv-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 14px;margin-bottom:10px}
+.csv-summary div{display:flex;flex-direction:column;gap:2px}
+.csv-summary small{color:var(--text-dim,#8a8f98);font-size:11px}
+.csv-summary b{font-size:14px}

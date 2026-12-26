@@ -29,6 +29,8 @@ contextBridge.exposeInMainWorld("safeVault", {
   importBackup: p => invoke("backup:import", p),
   backupInspect: () => invoke("backup:inspect"),
   backupMeta: () => invoke("backup:meta"),
+  csvPreview: () => invoke("csv:preview"),
+  csvRun: () => invoke("csv:run"),
   uiSettings: () => invoke("ui:get"),
   setUiSettings: p => invoke("ui:set", p)
 });
