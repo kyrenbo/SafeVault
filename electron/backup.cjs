@@ -20,7 +20,8 @@ async function deriveBackupKey(password, salt) {
 }
 
 async function writeBackupFile(db, key, password, filePath) {
-  const entries = db.prepare("SELECT * FROM entries ORDER BY created_at ASC").all()
+  // 备份只含在用记录，不含回收站（回收站里的记录仍然加密，到期自动彻底删除）。
+  const entries = db.prepare("SELECT * FROM entries WHERE deleted_at IS NULL ORDER BY created_at ASC").all()
     .map(r => ({ id: r.id, ...decryptObject(r.id, r, key), createdAt: r.created_at, updatedAt: r.updated_at }));
   // 分类名称和记录一样只存在于加密内容里；封套上的明文元数据不含分类信息。
   const categories = readCategories(db, key);

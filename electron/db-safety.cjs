@@ -11,13 +11,14 @@ const fs = require("node:fs");
 const Database = require("better-sqlite3");
 const { runMigrations } = require("./migrations.cjs");
 
-// 迁移前核心结构（1.0.x 历史库满足）；迁移后还要求 vault_meta（1.1+）。
+// 迁移前核心结构（1.0.x 历史库满足）；迁移后还要求 vault_meta（1.1+）与 entries.deleted_at（1.5+，回收站）。
 const REQUIRED_SCHEMA = Object.freeze({
   meta: ["key", "value"],
   entries: ["id", "nonce", "ciphertext", "tag", "created_at", "updated_at"]
 });
 const POST_MIGRATION_SCHEMA = Object.freeze({
   ...REQUIRED_SCHEMA,
+  entries: [...REQUIRED_SCHEMA.entries, "deleted_at"],
   vault_meta: ["key", "nonce", "ciphertext", "tag"]
 });
 
@@ -95,16 +96,19 @@ function openDatabase(dbPath) {
 // 备份恢复的原子替换。rows 为已用当前保险箱密钥加密的完整行：
 // [{ id, nonce, ciphertext, tag, created_at, updated_at }]
 // 任一插入失败或事务内 integrity_check 失败都会回滚，原有记录保持不变。
+// 只替换在用记录：回收站里的记录保留，其中与备份同 id 的让位给备份里的在用版本，
+// 这样恢复备份不会毁掉还能找回的记录。插入语句本身不变，备份里重复的 id 照样失败回滚。
 // inTransaction（可选）在同一事务内执行（恢复备份时一并写分类列表），它抛错同样整体回滚。
 function atomicReplaceEntries(db, rows, inTransaction) {
   if (!Array.isArray(rows)) throw new Error("恢复数据必须是记录数组。");
   const replace = db.transaction(() => {
-    db.prepare("DELETE FROM entries").run();
+    db.prepare("DELETE FROM entries WHERE deleted_at IS NULL").run();
+    const dropShadowed = db.prepare("DELETE FROM entries WHERE id=? AND deleted_at IS NOT NULL");
     const insert = db.prepare(
       "INSERT INTO entries(id,nonce,ciphertext,tag,created_at,updated_at) " +
       "VALUES(@id,@nonce,@ciphertext,@tag,@created_at,@updated_at)"
     );
-    for (const row of rows) insert.run(row);
+    for (const row of rows) { dropShadowed.run(row.id); insert.run(row); }
     if (inTransaction) inTransaction();
     checkIntegrity(db);
   });

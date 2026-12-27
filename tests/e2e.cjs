@@ -776,6 +776,86 @@ async function main() {
     await ev(`${legacyRow}.querySelector('button.entry-main').click(); 'ok'`);
     await waitFor(`document.querySelector('.detail-panel')`, 5000, '旧记录的详情面板');
     assert(await ev(fieldText('.detail-panel', '密码修改时间')) === '未知', '没有密码修改时间的旧记录只显示“未知”');
+    // --- 17. 回收站：删除 → 还原 / 彻底删除 / 清空；锁定后不残留；解锁时清掉到期记录 ---
+    const TRASH_TITLE = 'E2E 回收站记录', TRASH_PW = 'TrashPass#2026xyz', TRASH_NOTES = '回收站里的备注';
+    const trashId = await ev(`window.safeVault.save(${JSON.stringify({ title: TRASH_TITLE, username: 'trash-user', password: TRASH_PW, url: '', category: '网站', notes: TRASH_NOTES, favorite: false })}).then(r => r.id)`);
+    const trashApi = expr => ev(`window.safeVault.listTrash().then(t => ${expr})`);
+    const trashSeed = env => spawnSync(require('electron'), [path.join(ROOT, 'tests', 'trash-seed.cjs')], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', SAFEVAULT_SEED_DIR: dataDir, SAFEVAULT_SEED_PW: MASTER, ...env }, encoding: 'utf8' });
+    // 走界面删除按钮（与真实用户同一入口）。确认框换成记录文案的版本，顺便核对它写了什么。
+    await ev(nav('密码库'));
+    await ev(`document.querySelector('.toolbar button[title="刷新"]').click(); 'ok'`);
+    await ev(`window.confirm = m => { window.__confirm = m; return true; }; 'ok'`);
+    const trashRowSel17 = `[...document.querySelectorAll('.entry-row')].find(r => r.textContent.includes(${JSON.stringify(TRASH_TITLE)}))`;
+    await waitFor(`!!${trashRowSel17}`, 8000, '回收站测试记录出现在列表里');
+    await ev(`${trashRowSel17}.querySelector('button[title="删除"]').click(); 'ok'`);
+    await waitFor(`[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('已移到回收站'))`, 8000, '删除后的提示');
+    const confirmText17 = await ev(`window.__confirm`);
+    assert(confirmText17.includes('回收站') && confirmText17.includes('30 天'), '删除确认框写明可在回收站恢复、保留 30 天', confirmText17);
+    assert(await trashApi(`t.some(x => x.id === ${JSON.stringify(trashId)})`), '删除后记录进了回收站');
+    assert(!(await ev(`window.safeVault.list().then(l => l.some(e => e.id === ${JSON.stringify(trashId)}))`)), '删除后记录不在密码库列表里');
+    // 回收站页：只有摘要，没有密码、备注和验证码密钥
+    await ev(nav('回收站'));
+    // 回收站里还有前面小节通过界面删掉的记录，所以一律按 id 只认这一条。
+    const trashItemSel17 = JSON.stringify(`.trash-row[data-id="${trashId}"]`); // 带引号的字面量，可以直接拼进页面表达式
+    await waitFor(`!!document.querySelector(${trashItemSel17})`, 8000, '回收站页出现这条记录');
+    const trashText17 = await ev(`document.querySelector(${trashItemSel17}).textContent`);
+    assert(trashText17.includes(TRASH_TITLE) && trashText17.includes('trash-user') && trashText17.includes('还有 30 天彻底删除'), '回收站行显示名称、用户名和剩余天数', trashText17);
+    assert(!trashText17.includes(TRASH_PW) && !trashText17.includes(TRASH_NOTES), '回收站页面不显示密码和备注');
+    const trashKeys17 = await trashApi('t.map(x => Object.keys(x).join(","))');
+    const summaryKeys17 = ['id', 'title', 'username', 'category', 'deletedAt', 'expiresAt'].join(',');
+    assert(trashKeys17.every(k => k === summaryKeys17), '回收站接口只返回摘要字段', JSON.stringify(trashKeys17));
+    await shot('trash-light');
+    // 还原：回到密码库，内容完整
+    await ev(`document.querySelector(${trashItemSel17} + ' .trash-actions button').click(); 'ok'`);
+    await waitFor(`[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('已还原「' + ${JSON.stringify(TRASH_TITLE)} + '」'))`, 8000, '还原后的提示');
+    await waitFor(`!document.querySelector(${trashItemSel17})`, 8000, '还原后这条记录离开回收站');
+    const restoredEntry17 = await ev(`window.safeVault.list().then(l => JSON.stringify(l.find(e => e.id === ${JSON.stringify(trashId)})) || '')`);
+    assert(restoredEntry17.includes(TRASH_PW) && restoredEntry17.includes(TRASH_NOTES), '还原后记录回到密码库，密码和备注都在', restoredEntry17.slice(0, 60));
+    // 彻底删除：只能删回收站里的，删掉后无法还原
+    await ev(`window.safeVault.remove(${JSON.stringify(trashId)}); 'ok'`);
+    await ev(nav('回收站'));
+    await waitFor(`!!document.querySelector(${trashItemSel17})`, 8000, '记录再次进入回收站');
+    await ev(`document.querySelectorAll(${trashItemSel17} + ' .trash-actions button')[1].click(); 'ok'`);
+    await waitFor(`[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('已彻底删除'))`, 8000, '彻底删除后的提示');
+    const confirmDestroy17 = await ev(`window.__confirm`);
+    assert(confirmDestroy17.includes('无法恢复'), '彻底删除的确认框写明无法恢复', confirmDestroy17);
+    assert(!(await trashApi(`t.some(x => x.id === ${JSON.stringify(trashId)})`)), '彻底删除后这条记录不在回收站里');
+    const afterDestroy17 = await ev(`window.safeVault.restoreEntry(${JSON.stringify(trashId)}).then(r => JSON.stringify(r))`);
+    assert(afterDestroy17 === JSON.stringify({ ok: true, restored: 0 }), '彻底删除后无法还原', afterDestroy17);
+    // 清空回收站
+    await ev(`(async () => { for (const i of [1, 2]) { const r = await window.safeVault.save({ title: 'E2E 待清空 ' + i, username: 'u' + i, password: 'BulkPass#2026xyz' }); await window.safeVault.remove(r.id); } return 'ok'; })()`);
+    await ev(nav('回收站'));
+    await waitFor(`[...document.querySelectorAll('.trash-row')].some(r => r.textContent.includes('E2E 待清空 1')) && [...document.querySelectorAll('.trash-row')].some(r => r.textContent.includes('E2E 待清空 2'))`, 8000, '新删的两条记录在回收站里');
+    const beforeEmpty17 = await trashApi('t.length');
+    await ev(`[...document.querySelectorAll('.heading-actions button')].find(b => b.textContent.includes('清空回收站')).click(); 'ok'`);
+    await waitFor(`[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('已清空回收站，共 ${beforeEmpty17} 条'))`, 8000, '清空后的提示');
+    await waitFor(`!!document.querySelector('.trash-empty')`, 8000, '清空后回收站为空');
+    // 锁定后：回收站内容不留在页面上，回收站相关接口一律拒绝
+    await ev(`(async () => { const r = await window.safeVault.save({ title: 'E2E 保留期内', username: 'kept-user', password: 'KeptPass#2026xyz' }); await window.safeVault.remove(r.id); return 'ok'; })()`);
+    await ev(nav('回收站'));
+    await waitFor(`document.querySelectorAll('.trash-row').length === 1`, 8000, '保留期内的记录在回收站里');
+    await ev(`document.querySelector('button[title="切换到暗色主题"]').click(); 'ok'`);
+    await waitUntil(`document.documentElement.dataset.theme === 'dark'`, 8000, '切到暗色主题');
+    await sleep(500); // 等主题切换的过渡动画结束再截图，否则截到的是半明半暗的中间状态
+    await shot('trash-dark');
+    await ev(`document.querySelector('button[title="切换到明亮主题"]').click(); 'ok'`);
+    await waitUntil(`document.documentElement.dataset.theme === 'light'`, 8000, '切回明亮主题');
+    await ev(`document.querySelector('button[title="锁定保险箱"]').click(); 'ok'`);
+    await waitFor(`!document.querySelector('.app-shell')`, 8000, '锁定后回到认证页');
+    assert(!(await ev(`document.body.innerText`)).includes('E2E 保留期内'), '锁定后页面上没有回收站记录的名称');
+    for (const [name, call] of [['取回收站列表', 'listTrash()'], ['还原', `restoreEntry('x')`], ['彻底删除', `destroyEntry('x')`], ['清空', 'emptyTrash()']]) {
+      assert(await ev(`window.safeVault.${call}.then(() => 'resolved', e => 'rejected')`) === 'rejected', `锁定后不能${name}`);
+    }
+    // 解锁时清掉到期记录：趁锁定时直接往库里写一条 31 天前删除的，解锁后直接读库核对（不经过会顺带清理的回收站接口）。
+    const seededTrash17 = trashSeed({});
+    assert(seededTrash17.status === 0, '往测试保险箱里写入一条 31 天前删除的记录', (seededTrash17.stderr || '').slice(-400));
+    await ev(`(() => { const i = document.querySelector('.auth-form input[type=password]'); window.__set(i, ${JSON.stringify(MASTER)}); return 'ok'; })()`);
+    await ev(`document.querySelector('.auth-form button.primary').click(); 'ok'`);
+    await waitFor(`document.querySelector('.app-shell')`, 30000, '重新解锁');
+    const trashedInDb17 = trashSeed({ SAFEVAULT_TRASH_REPORT: '1' });
+    assert(trashedInDb17.status === 0 && JSON.parse(trashedInDb17.stdout).length === 1 && !trashedInDb17.stdout.includes('e2e-expired-trash'), '解锁时清掉已到期的记录，保留期内的还在', (trashedInDb17.stdout || trashedInDb17.stderr || '').slice(0, 200));
+    assert(await ev(`window.safeVault.list().then(l => l.some(e => e.title === 'E2E 过期待清'))`) === false, '到期记录没有回到密码库');
+    assert(await trashApi('JSON.stringify(t.map(x => x.title))') === JSON.stringify(['E2E 保留期内']), '解锁后回收站里只剩保留期内的记录');
     // 剪贴板 30 秒自动清理：复制后等满 30 秒再读。期间别的程序改过剪贴板就无从判断，只记录不判失败。
     await ev(nav('密码库'));
     await ev(`${rowSel}.querySelector('button.entry-main').click(); 'ok'`);
