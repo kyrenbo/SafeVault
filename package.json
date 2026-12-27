@@ -12,7 +12,8 @@
     "test": "cross-env ELECTRON_RUN_AS_NODE=1 electron --test",
     "test:security": "cross-env ELECTRON_RUN_AS_NODE=1 electron --test tests/*.test.cjs",
     "test:e2e": "node tests/e2e.cjs",
-    "dist": "electron-builder --win nsis --publish never"
+    "dist": "electron-builder --win nsis --publish never",
+    "postinstall": "electron-rebuild -f -o better-sqlite3"
   },
   "dependencies": {
     "argon2": "^0.41.1",
@@ -22,6 +23,7 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@electron/rebuild": "^4.2.1",
     "@types/react": "^18.3.32",
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^4.3.4",

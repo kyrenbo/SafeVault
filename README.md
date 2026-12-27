@@ -29,6 +29,8 @@ npm install
 npm run dev
 ```
 
+`npm install` 装完依赖后会自动把 `better-sqlite3` 换成 Electron 可用的版本（`postinstall` 钩子，需要联网下载一份预编译文件）。如果之后对这个模块执行过 `npm rebuild`，它会变回 Node 版，在 Electron 里加载不了，应用和测试都会因此失败；执行 `npx electron-rebuild -f -o better-sqlite3` 即可恢复。
+
 ## 构建前端与安装包
 ```bash
 npm run build
