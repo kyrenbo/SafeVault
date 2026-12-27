@@ -7,7 +7,7 @@ const { openDatabase } = require("./db-safety.cjs");
 const { encryptObject: encryptWithKey, decryptObject: decryptWithKey } = require("./vault-crypto.cjs");
 const { listCategories, createCategory, renameCategory, deleteCategory, setCategoryStyle, reorderCategories } = require("./categories.cjs");
 const { writeBackupFile, inspectBackupFile, restoreBackupFile } = require("./backup.cjs");
-const { listEntries, findEntry, saveEntry } = require("./entries.cjs");
+const { listEntries, findEntry, saveEntry, moveToTrash, listTrash, restoreFromTrash, destroyFromTrash, emptyTrash, purgeExpiredTrash } = require("./entries.cjs");
 const { MAX_IMPORT_ROWS, parseCsv, detectProfile, mapRows, planImport, importCsvEntries } = require("./csv-import.cjs");
 const { parseTotpInput, totpAt } = require("./totp.cjs");
 const { deriveMasterKey, verifierOf, changeMasterPassword } = require("./vault-password.cjs");
@@ -55,6 +55,7 @@ async function unlockVault(masterPassword) {
   const candidate = await deriveMasterKey(masterPassword, from64(saltRow.value));
   if (!crypto.timingSafeEqual(Buffer.from(verifierOf(candidate)), Buffer.from(verifierRow.value))) { candidate.fill(0); throw new Error("主密码不正确。"); }
   vaultKey = candidate;
+  purgeExpiredTrash(db); // 回收站里保留满 30 天的记录在解锁时彻底删除
   recordActivity();
   updateTrayTooltip();
   return { ok:true };
@@ -111,7 +112,7 @@ function copyToClipboard(value) {
   }, CLIPBOARD_CLEAR_MS);
   return {ok:true};
 }
-function deleteEntry(id) { requireUnlocked(); db.prepare("DELETE FROM entries WHERE id=?").run(id); return {ok:true}; }
+function deleteEntry(id) { requireUnlocked(); return moveToTrash(db, id); }
 function generatePassword(opts={}) {
   const length = Math.min(64,Math.max(12,Number(opts.length)||20));
   let chars = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -280,6 +281,10 @@ app.whenReady().then(() => {
   ipcMain.handle("entries:list", () => { requireUnlocked(); return listEntries(db, vaultKey); });
   ipcMain.handle("entries:save", (_,v) => { requireUnlocked(); return saveEntry(db, vaultKey, v); });
   ipcMain.handle("entries:delete", (_,id) => deleteEntry(id));
+  ipcMain.handle("entries:trash", () => { requireUnlocked(); return listTrash(db, vaultKey); });
+  ipcMain.handle("entries:restore", (_,id) => { requireUnlocked(); return restoreFromTrash(db, id); });
+  ipcMain.handle("entries:destroy", (_,id) => { requireUnlocked(); return destroyFromTrash(db, id); });
+  ipcMain.handle("entries:empty-trash", () => { requireUnlocked(); return emptyTrash(db); });
   // 两步验证码：解析在保存前和离开输入框时做；验证码按秒取，密钥的解码和计算都在主进程，界面只拿到数字。
   ipcMain.handle("totp:parse", (_, text) => { requireUnlocked(); return parseTotpInput(text); });
   ipcMain.handle("totp:code", (_, id) => {

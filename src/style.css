@@ -211,3 +211,16 @@ button.stat-card:hover{border-color:var(--c-border-accent)}
 .csv-summary div{display:flex;flex-direction:column;gap:2px}
 .csv-summary small{color:var(--text-dim,#8a8f98);font-size:11px}
 .csv-summary b{font-size:14px}
+
+/* SafeVault 1.5.0: 回收站 */
+.trash-list{background:var(--c-surface);border:1px solid var(--c-border);border-radius:12px;overflow:hidden}
+.trash-row{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:13px 16px;border-bottom:1px solid var(--c-tint)}
+.trash-row:last-child{border-bottom:0}
+.trash-info{min-width:0;display:flex;flex-direction:column;gap:5px}
+.trash-info b{font-size:var(--font-sm);color:var(--c-text);overflow-wrap:anywhere}
+.trash-info span{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:var(--font-xs);color:var(--c-text-muted)}
+.trash-info em{font-style:normal;color:var(--c-text-3);overflow-wrap:anywhere}
+.trash-cat{font-style:normal;padding:1px 8px;border-radius:999px;font-weight:600}
+.trash-actions{display:flex;gap:8px;flex:none}
+.trash-empty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:48px 20px;background:var(--c-surface);border:1px dashed var(--c-border);border-radius:12px;color:var(--c-text-muted);text-align:center}
+.trash-empty b{font-size:var(--font-lg);color:var(--c-text-2)}

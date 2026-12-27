@@ -15,6 +15,13 @@ const MIGRATIONS = [
         ciphertext TEXT NOT NULL, tag TEXT NOT NULL
       )`);
     }
+  },
+  {
+    version: 2,
+    description: "entries 表新增 deleted_at 列（回收站：空表示在用，非空为放进回收站的时间）",
+    up(db) {
+      db.exec("ALTER TABLE entries ADD COLUMN deleted_at INTEGER");
+    }
   }
 ];
 
