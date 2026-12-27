@@ -1,0 +1,38 @@
+# 持续集成：每次推送和 PR 自动跑类型检查、单测、构建。
+# 端到端测试（tests/e2e.cjs）需要桌面和系统剪贴板，只在 Windows 本机跑，不在这里执行。
+# 单测用 Electron 自带的 Node 运行时执行（npm test 内部已设置 ELECTRON_RUN_AS_NODE=1），
+# 所以 npm ci 之后原生模块必须已经按 Electron 重编（postinstall 钩子负责）。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: 类型检查、单测、构建（windows-latest）
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装依赖（postinstall 会为 Electron 重编 better-sqlite3）
+        run: npm ci
+
+      - name: 类型检查
+        run: npx tsc --noEmit
+
+      - name: 单元测试
+        run: npm test
+
+      - name: 构建
+        run: npm run build
