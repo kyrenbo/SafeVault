@@ -24,9 +24,8 @@ let tray = null, isQuitting = false;
 const SHORTCUT = "CtrlOrCommand+Alt+L";
 const CLIPBOARD_CLEAR_MS = 30 * 1000;
 let lastActivityAt = Date.now(), idleTimer = null, clipboardTimer = null, lastCopiedText = null;
-// 隔离数据目录：自动化/实机验证可用 SAFEVAULT_DATA_DIR 指向临时目录，避免触碰真实密码库。
+// 数据库就在 userData 里（测试时整个 userData 已被 SAFEVAULT_DATA_DIR 重定向，见文件顶部）。
 const DB_PATH = () => path.join(app.getPath("userData"), "safevault.sqlite");
-if (process.env.SAFEVAULT_DATA_DIR) app.setPath("userData", process.env.SAFEVAULT_DATA_DIR);
 const b64 = b => Buffer.from(b).toString("base64");
 const from64 = s => Buffer.from(s, "base64");
 
