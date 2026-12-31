@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
+const { tmpdir } = require('./tmpdir.cjs');
 const crypto = require('node:crypto');
 const { openDatabase } = require('../electron/db-safety.cjs');
 const {
@@ -19,7 +19,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const NOW = 1800000000000;
 
 function setup() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sv-trash-'));
+  const dir = tmpdir('sv-trash-');
   const db = openDatabase(path.join(dir, 'test.sqlite'));
   return { db, key: crypto.randomBytes(32), dir, file: path.join(dir, 'test.svbackup') };
 }
@@ -179,7 +179,7 @@ test('备份不含回收站；恢复备份保留回收站，与备份同 id 的�
 });
 
 test('修改主密码后，回收站里的记录仍能还原并解开', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sv-trash-pw-'));
+  const dir = tmpdir('sv-trash-pw-');
   const db = openDatabase(path.join(dir, 'vault.sqlite'));
   try {
     const salt = crypto.randomBytes(16);

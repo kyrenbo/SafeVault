@@ -8,7 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
+const { tmpdir } = require('./tmpdir.cjs');
 const Database = require('better-sqlite3');
 const { runMigrations, currentVersion } = require('../electron/migrations.cjs');
 const { openDatabase, checkSchema } = require('../electron/db-safety.cjs');
@@ -24,7 +24,7 @@ const PRE_V2_APP = {
 };
 
 function upgradedDbPath() {
-  const p = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sv-bc-')), 'test.sqlite');
+  const p = path.join(tmpdir('sv-bc-'), 'test.sqlite');
   const db = openDatabase(p);   // 走完整迁移到最新 schema
   db.close();
   return p;

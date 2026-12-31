@@ -2,10 +2,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
+const { tmpdir } = require('./tmpdir.cjs');
 const { DEFAULTS, loadUiSettings, saveUiSettings } = require('../electron/ui-settings.cjs');
 
-const tmp = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ui-')), 'ui-settings.json');
+const tmp = () => path.join(tmpdir('ui-'), 'ui-settings.json');
 
 test('missing or corrupted settings file falls back to defaults', () => {
   const file = tmp();

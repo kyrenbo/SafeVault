@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
+const { tmpdir } = require('./tmpdir.cjs');
 const crypto = require('node:crypto');
 const { openDatabase } = require('../electron/db-safety.cjs');
 const { encryptObject, decryptObject } = require('../electron/vault-crypto.cjs');
@@ -12,7 +12,7 @@ const PW = 'BackupPass!2026';
 const OTHER_PW = 'AnotherPass!2026';
 
 function setup() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sv-bk-'));
+  const dir = tmpdir('sv-bk-');
   const db = openDatabase(path.join(dir, 'test.sqlite'));
   const key = crypto.randomBytes(32);
   return { db, key, dir, file: path.join(dir, 'test.svbackup') };

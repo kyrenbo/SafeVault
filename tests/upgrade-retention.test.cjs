@@ -7,7 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
+const { tmpdir } = require('./tmpdir.cjs');
 const crypto = require('node:crypto');
 const Database = require('better-sqlite3');
 const { runMigrations, currentVersion } = require('../electron/migrations.cjs');
@@ -23,7 +23,7 @@ const PW = 'UpgradeTest!2026';
 // 造 1.0.x 形态的旧库：user_version=0、无 vault_meta/deleted_at 列；
 // 记录明文不带新字段（tags/passwordChangedAt/totp），密钥用真实主密码派生。
 async function legacyVault() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sv-up-'));
+  const dir = tmpdir('sv-up-');
   const dbPath = path.join(dir, 'safevault.sqlite');
   const db = new Database(dbPath);
   db.exec(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);

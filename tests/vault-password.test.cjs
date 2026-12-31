@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
+const { tmpdir } = require('./tmpdir.cjs');
 const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const { openDatabase } = require('../electron/db-safety.cjs');
@@ -16,7 +16,7 @@ const notWeak = () => false;
 // 建一个与 createVault 结构相同的保险箱：盐、校验值、三条记录（带标签、修改时间、收藏、验证码），
 // 以及分类列表和备份历史各一条 vault_meta。
 async function setup() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sv-pw-'));
+  const dir = tmpdir('sv-pw-');
   const dbPath = path.join(dir, 'vault.sqlite');
   const db = openDatabase(dbPath);
   const salt = crypto.randomBytes(16);
