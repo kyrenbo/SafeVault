@@ -66,11 +66,17 @@ Windows 通常位于 `%APPDATA%/safevault-desktop/safevault.sqlite`。
 
 ## 当前数据模型
 `meta`: salt、HMAC verifier、版本号。
-`entries`: id、nonce、ciphertext、tag、created_at、updated_at。
-每条记录的 JSON（名称、用户名、密码、网址、分类、备注、收藏状态、标签、密码修改时间、可选的两步验证码设置）整体加密。
+`entries`: id、nonce、ciphertext、tag、created_at、updated_at、deleted_at。
+每条记录的 JSON（名称、用户名、密码、网址、分类、备注、收藏状态、标签、密码修改时间、可选的两步验证码设置）整体加密。`deleted_at` 是放进回收站的时间，不加密，为空表示记录在用。
+`vault_meta`: 加密的键值表，存放分类列表和备份历史。
+
+升级只改表结构，不改加密数据。升级与回滚的完整说明见 [docs/upgrade.md](docs/upgrade.md)。
 
 
 ## 版本更新摘要
+### 1.6.0 升级与回滚
+本版没有新功能。新增升级后数据保留的自动化检查：用 1.0.x 形态的旧数据库走一遍升级，核对主密码仍能解锁、记录和分类完整。同时写明了回滚规则：v1.5.0 及之后的数据库可以被 v1.4.0 直接打开；跨多个版本回滚要先导出加密备份，再用旧版本恢复。
+
 ### 1.5.0 回收站
 删除的记录不再立即消失，而是进入回收站保留 30 天，期间可以还原或彻底删除，到期后自动清除。加密备份不包含回收站；恢复备份时回收站会保留。
 
