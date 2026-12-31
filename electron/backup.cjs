@@ -2,6 +2,8 @@
 // 备份文件层：导出、恢复与元数据预览的纯函数实现（路径由调用方确定，便于测试与主进程复用）。
 // - writeBackupFile：全部条目和分类列表加密写入（备份口令独立 Argon2id 派生）。
 // - inspectBackupFile：只读封套元数据，不解密、不需要保险箱密钥（时间/版本/记录数）。
+// - decryptBackupFile：只解密并校验，不碰任何数据库。供 restoreBackupFile 与「数据库损坏后的恢复」共用，
+//   保证两条路的解密与校验是同一份实现。
 // - restoreBackupFile：校验后用当前保险箱密钥重新加密并原子替换条目，同时在同一事务里合并分类列表
 //   （失败一起回滚）。
 const fs = require("node:fs");
@@ -52,23 +54,28 @@ function inspectBackupFile(filePath) {
   return { format: env.format, version: env.version, exportedAt: env.exportedAt || null, entryCount: Number.isInteger(env.entryCount) ? env.entryCount : null };
 }
 
-async function restoreBackupFile(db, key, password, filePath, guard) {
+async function decryptBackupFile(filePath, password) {
   const env = readEnvelopeFile(filePath);
   const { salt, nonce, tag, ciphertext, version } = validateBackupEnvelope(env);
   const backupKey = await deriveBackupKey(password, salt);
-  let entries; let categories = []; let plain = null;
+  let plain = null;
   try {
     const d = crypto.createDecipheriv("aes-256-gcm", backupKey, nonce);
     d.setAAD(Buffer.from(BACKUP_FORMAT + ":" + version));
     d.setAuthTag(tag);
     plain = Buffer.concat([d.update(ciphertext), d.final()]);
     let data; try { data = JSON.parse(plain.toString("utf8")); } catch { throw new Error("备份数据无法解析。"); }
-    entries = validateBackupPayload(data);
-    if (version >= 2) categories = data.categories;
+    const entries = validateBackupPayload(data);
+    // 第 2 版及以后的备份带分类列表；第 1 版备份不带。
+    return { version, entries, categories: version >= 2 ? data.categories : [] };
   } catch (e) {
     if (["备份格式", "备份记录", "备份中", "备份数据", "备份分类"].some(x => e.message?.includes(x))) throw e;
     throw new Error("备份口令错误，或备份文件已损坏。");
   } finally { backupKey.fill(0); if (plain) plain.fill(0); }
+}
+
+async function restoreBackupFile(db, key, password, filePath, guard) {
+  const { entries, categories } = await decryptBackupFile(filePath, password);
   // 派生备份密钥期间保险箱可能被锁定或主密码被修改：提交前确认状态没变，避免用已经失效的密钥写入记录。
   if (guard) guard();
   const now = new Date().toISOString();
@@ -80,4 +87,4 @@ async function restoreBackupFile(db, key, password, filePath, guard) {
   return { ok: true, count, categoriesAdded: merged.length - current.length };
 }
 
-module.exports = { writeBackupFile, inspectBackupFile, restoreBackupFile };
+module.exports = { writeBackupFile, inspectBackupFile, decryptBackupFile, restoreBackupFile };

@@ -873,8 +873,209 @@ async function main() {
     try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch (_) { /* 临时目录清理失败不影响结果 */ }
   }
 
+  await recoveryScenario(exe);
+
   console.log(`\n# tests ${passed + failed} · pass ${passed} · fail ${failed}`);
   process.exit(failed === 0 ? 0 : 1);
+}
+
+// --- 数据库损坏后的恢复（独立场景：自己的数据目录、自己的应用实例） ---
+// 主流程的保险箱是好的，这个场景需要「数据目录里只有一个损坏的数据库」，所以另起一个实例。
+// 自动锁定阈值设为应用提供的最小值 1 分钟：恢复必须刷新「上次活动时间」，否则应用已闲置超过阈值时，
+// 恢复成功的下一秒就会被空闲监视锁上（这个 bug 在手动验证时出现过）。
+async function recoveryScenario(exe) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'safevault-e2e-recovery-'));
+  const dialogDir = path.join(dir, 'dialog');
+  fs.mkdirSync(dialogDir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'ui-settings.json'), JSON.stringify({ autoLockMinutes: 1, minimizeToTray: true, globalShortcutEnabled: true }));
+  const dbPath = path.join(dir, 'safevault.sqlite');
+  const GARBAGE = 'this is not a sqlite file at all, just garbage bytes';
+  fs.writeFileSync(dbPath, GARBAGE);
+  const garbageHash = crypto.createHash('sha256').update(GARBAGE).digest('hex');
+
+  // 一份真实的加密备份：两条记录，其中一条在自定义分类里。用导出函数生成，不绕过任何校验。
+  const NEW_MASTER = 'Recovered!Vault#2027';
+  const BACKUP_PW = 'BackupPass!2026';
+  const backupPath = path.join(dialogDir, 'test-export.svbackup'); // pickOpenPath 在测试模式下固定读这个名字
+  await makeBackupWith(backupPath, BACKUP_PW);
+
+  const child = spawn(exe, [...(process.env.E2E_EXE ? [] : ['.']), '--remote-debugging-port=0', ...(SHOTS ? ['--disable-features=CalculateNativeWinOcclusion'] : [])], {
+    cwd: ROOT,
+    env: (() => { const e = { ...process.env, SAFEVAULT_DATA_DIR: dir, SAFEVAULT_TEST_DIALOG_DIR: dialogDir }; delete e.ELECTRON_RUN_AS_NODE; return e; })(),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const killApp = () => {
+    if (child.exitCode !== null) return;
+    if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F']);
+    else child.kill('SIGTERM');
+  };
+  process.on('exit', killApp);
+
+  const t0 = Date.now();
+  try {
+    const port = await new Promise((resolve, reject) => {
+      let buf = '';
+      const onData = d => {
+        buf += d.toString();
+        const m = buf.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/);
+        if (m) resolve(+m[1]);
+      };
+      child.stdout.on('data', onData);
+      child.stderr.on('data', onData);
+      child.on('exit', code => reject(new Error(`Electron 提前退出（code=${code}）`)));
+      setTimeout(() => reject(new Error('等待 CDP 端口超时')), 30000);
+    });
+    const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    const page = list.find(t => t.type === 'page');
+    const ws = new WebSocket(page.webSocketDebuggerUrl);
+    await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('CDP WebSocket 连接失败')); });
+    let msgId = 0; const pending = new Map();
+    ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } };
+    const call = (method, params = {}) => Promise.race([
+      new Promise(res => { const i = ++msgId; pending.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); }),
+      new Promise((_, rej) => setTimeout(() => rej(new Error(`CDP 调用超时：${method}`)), 20000)),
+    ]).then(m => { if (m.error) throw new Error(`CDP 返回错误（${method}）：${m.error.message}`); return m; });
+    const ev = async expression => {
+      const r = (await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.result;
+      if (r.type === 'object' && r.subtype === 'error') throw new Error('页面错误: ' + r.description);
+      return r.value;
+    };
+    const waitFor = async (expr, timeout, label) => {
+      const s = Date.now();
+      for (;;) {
+        if (await ev(`!!(${expr})`)) return true;
+        if (Date.now() - s > timeout) throw new Error('timeout: ' + (label || expr));
+        await sleep(250);
+      }
+    };
+    const shot = async name => {
+      if (!SHOTS) return;
+      const r = await call('Page.captureScreenshot', { format: 'png' });
+      if (!r.result || !r.result.data) throw new Error('截图失败：' + name);
+      fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(r.result.data, 'base64'));
+    };
+    await waitFor(`document.querySelector('.recovery-card')`, 20000, '恢复页');
+    await ev(`window.__set = (el, v) => { Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); }; 'ok'`);
+    const state = () => ev(`(() => { const q = s => document.querySelector(s); const start = [...document.querySelectorAll('.recovery-dialog button')].find(b => b.textContent.includes('开始恢复')); return {
+      recoveryPage: !!q('.recovery-card'), authPage: !!q('.auth-form'), shell: !!q('.app-shell'), dialog: !!q('.recovery-dialog'),
+      h1: q('h1') ? q('h1').textContent : null, lead: q('.recovery-lead') ? q('.recovery-lead').textContent : null,
+      dataDir: q('.recovery-path code') ? q('.recovery-path code').textContent : null,
+      error: q('.recovery-dialog .error') ? q('.recovery-dialog .error').textContent : null,
+      hint: q('.recovery-dialog .pw-hint') ? q('.recovery-dialog .pw-hint').textContent : null,
+      file: q('.recovery-filename') ? q('.recovery-filename').textContent : null,
+      startDisabled: start ? start.disabled : null,
+      titles: [...document.querySelectorAll('.entry-row .entry-info b')].map(b => b.textContent),
+    }; })()`);
+
+    // --- 恢复页 ---
+    let s = await state();
+    assert(s.recoveryPage && !s.authPage && !s.shell, '数据库损坏时主窗口出现，停在恢复页而不是解锁页', JSON.stringify(s));
+    assert(s.h1 === '数据库无法打开' && /无法读取|损坏/.test(s.lead || ''), '恢复页写明失败原因', JSON.stringify({ h1: s.h1, lead: s.lead }));
+    assert(path.resolve(s.dataDir || '') === path.resolve(dir), '恢复页显示数据目录的完整路径', s.dataDir);
+    const fileHashNow = () => crypto.createHash('sha256').update(fs.readFileSync(dbPath)).digest('hex');
+    assert(fileHashNow() === garbageHash && !fs.readdirSync(dir).some(f => f.includes('.corrupt-')), '启动和显示恢复页期间，损坏文件一个字节都没动');
+    await sleep(400); // 等主题切换之类的过渡结束再截图
+    await shot('recovery-page');
+
+    // --- 对话框：弱主密码 ---
+    await ev(`[...document.querySelectorAll('.recovery-card button')].find(b => b.textContent.includes('从备份恢复')).click(); 'ok'`);
+    await waitFor(`document.querySelector('.recovery-dialog')`, 5000, '恢复对话框');
+    s = await state();
+    assert(s.dialog && s.startDisabled === true && (s.file === null || s.file === '尚未选择'), '对话框打开时还没选备份，「开始恢复」不可点', JSON.stringify(s));
+    await ev(`[...document.querySelectorAll('.recovery-dialog button')].find(b => b.textContent.includes('选择备份')).click(); 'ok'`);
+    await waitFor(`document.querySelector('.recovery-filename') && document.querySelector('.recovery-filename').textContent !== '尚未选择'`, 8000, '选中备份文件');
+    const fill = (a, b, c) => ev(`(() => { const i = document.querySelectorAll('.recovery-dialog input'); window.__set(i[0], ${JSON.stringify(a)}); window.__set(i[1], ${JSON.stringify(b)}); window.__set(i[2], ${JSON.stringify(c)}); return i.length; })()`);
+    assert(await fill(BACKUP_PW, 'password123456', 'password123456') === 3, '对话框有备份口令、新主密码、确认三个输入框');
+    await sleep(300);
+    s = await state();
+    assert(/常见|容易/.test(s.hint || '') && s.startDisabled === true, '弱主密码即时提示，「开始恢复」不可点', JSON.stringify({ hint: s.hint, startDisabled: s.startDisabled }));
+    await shot('recovery-dialog-weak');
+
+    // --- 对话框：备份口令错误 ---
+    await fill('WrongBackupPw!2026', NEW_MASTER, NEW_MASTER);
+    await sleep(300);
+    await ev(`[...document.querySelectorAll('.recovery-dialog button')].find(b => b.textContent.includes('开始恢复')).click(); 'ok'`);
+    await waitFor(`document.querySelector('.recovery-dialog .error')`, 20000, '备份口令错误的提示');
+    s = await state();
+    assert(/备份口令错误/.test(s.error || '') && s.dialog && s.recoveryPage, '备份口令错误时报错并停在对话框', JSON.stringify({ error: s.error, dialog: s.dialog }));
+    assert(fileHashNow() === garbageHash && !fs.readdirSync(dir).some(f => f.includes('.corrupt-')), '备份口令错误时，损坏文件原名原内容都不变');
+
+    // --- 等应用闲置超过自动锁定阈值（1 分钟）：恢复必须刷新「上次活动时间」 ---
+    const idleLeft = 65 * 1000 - (Date.now() - t0);
+    if (idleLeft > 0) await sleep(idleLeft);
+
+    // --- 恢复成功 ---
+    await fill(BACKUP_PW, NEW_MASTER, NEW_MASTER);
+    await sleep(300);
+    await ev(`[...document.querySelectorAll('.recovery-dialog button')].find(b => b.textContent.includes('开始恢复')).click(); 'ok'`);
+    await waitFor(`document.querySelector('.app-shell')`, 30000, '恢复后进入主界面');
+    s = await state();
+    assert(s.shell && !s.recoveryPage && !s.dialog, '恢复后直接进入密码库，不用再解锁一次', JSON.stringify(s));
+    assert(JSON.stringify(s.titles) === JSON.stringify(['GitHub', 'Netflix']), '备份里的两条记录都回来了', JSON.stringify(s.titles));
+    // 空闲监视每秒跑一次。恢复若没有刷新「上次活动时间」，下面这几次读取之间就会被锁（回到解锁页）。
+    for (const ms of [2000, 2000, 3000]) {
+      await sleep(ms);
+      s = await state();
+      assert(s.shell && !s.authPage, '恢复后仍处于已解锁（应用已闲置超过自动锁定阈值，恢复必须刷新「上次活动时间」）', JSON.stringify(s));
+    }
+    const st = await ev(`window.safeVault.status()`);
+    assert(st.needsRecovery === false && st.exists === true && st.unlocked === true, '主进程状态：不再需要恢复、保险箱存在、已解锁', JSON.stringify(st));
+    await shot('recovery-done');
+    // 损坏文件的副本留在旁边，内容与原文件相同；新库能用新主密码解开。
+    const saved = fs.readdirSync(dir).filter(f => f.startsWith('safevault.sqlite.corrupt-'));
+    assert(saved.length === 1 && fs.readFileSync(path.join(dir, saved[0]), 'utf8') === GARBAGE, '损坏文件被改名保留在旁边，内容不变', JSON.stringify(saved));
+    // 如果回归发生了（上面已记失败），此刻已经在解锁页，没有锁定按钮可点；直接往下走，
+    // 让「新主密码能解锁」「没有明文」这两条照样得出结论，而不是在这里中断。
+    if (await ev(`!!document.querySelector('.app-shell')`)) {
+      await ev(`document.querySelector('.sidebar-bottom .nav-item').click(); 'ok'`);
+      await waitFor(`document.querySelector('.auth-form')`, 5000, '锁定');
+    }
+    await ev(`(() => { window.__set(document.querySelector('.auth-form input[type=password]'), ${JSON.stringify(NEW_MASTER)}); return 'ok'; })()`);
+    await ev(`document.querySelector('.auth-form button.primary').click(); 'ok'`);
+    await waitFor(`document.querySelector('.app-shell')`, 30000, '用新主密码解锁');
+    ok('恢复后设的新主密码可以解锁');
+    const raw = fs.readFileSync(dbPath).toString('latin1');
+    assert(!raw.includes(NEW_MASTER) && !raw.includes('Recover-Me#2027'), '新数据库文件里没有主密码和记录密码的明文');
+    ws.close();
+  } finally {
+    killApp();
+    await sleep(800);
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) { /* 临时目录清理失败不影响结果 */ }
+  }
+}
+
+// 用 backup.cjs 的导出函数生成一份真实的加密备份（两条记录，一条在自定义分类「订阅」里）。
+// 走 Electron 的运行时：better-sqlite3 是按 Electron 的 ABI 编译的，普通 Node 加载不了。
+function makeBackupWith(file, password) {
+  const script = `
+    const path = require('node:path'); const fs = require('node:fs'); const os = require('node:os'); const crypto = require('node:crypto');
+    const root = ${JSON.stringify(ROOT)};
+    const { openDatabase } = require(path.join(root, 'electron', 'db-safety.cjs'));
+    const { encryptObject } = require(path.join(root, 'electron', 'vault-crypto.cjs'));
+    const { writeBackupFile } = require(path.join(root, 'electron', 'backup.cjs'));
+    const { listCategories } = require(path.join(root, 'electron', 'categories.cjs'));
+    (async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'safevault-e2e-mkbk-'));
+      try {
+        const db = openDatabase(path.join(dir, 'src.sqlite'));
+        const key = crypto.randomBytes(32);
+        db.prepare("INSERT INTO meta(key,value) VALUES('salt','x')").run();
+        db.prepare("INSERT INTO meta(key,value) VALUES('verifier','x')").run();
+        const at = '2026-06-01T00:00:00.000Z';
+        const add = db.prepare('INSERT INTO entries(id,nonce,ciphertext,tag,created_at,updated_at) VALUES(@id,@nonce,@ciphertext,@tag,@created_at,@updated_at)');
+        const rows = [['r1', '网站', 'GitHub', 'octocat', 'Recover-Me#2027'], ['r2', '订阅', 'Netflix', 'ren@example.com', 'Stream-Pw!5511']];
+        for (const [id, category, title, username, password] of rows) {
+          add.run({ id, ...encryptObject(id, { title, username, password, url: '', category, notes: '', favorite: false }, key), created_at: at, updated_at: at });
+        }
+        listCategories(db, key);
+        await writeBackupFile(db, key, ${JSON.stringify(password)}, ${JSON.stringify(file)});
+        db.close(); key.fill(0);
+        console.log('BACKUP_OK');
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    })().catch(e => { console.error(e && e.message); process.exit(1); });
+  `;
+  const r = spawnSync(require('electron'), ['--eval', script], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+  if (r.status !== 0 || !String(r.stdout).includes('BACKUP_OK')) throw new Error('生成测试备份失败：' + (r.stderr || r.stdout));
 }
 
 main().catch(err => {

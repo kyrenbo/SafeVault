@@ -2,7 +2,10 @@ export {};
 declare global {
   interface Window {
     safeVault: {
-      status:()=>Promise<{exists:boolean;unlocked:boolean}>;
+      status:()=>Promise<{exists:boolean;unlocked:boolean;needsRecovery?:boolean;reason?:string;kind?:string;dataDir?:string}>;
+      recoveryOpenFolder:()=>Promise<{ok:boolean}>;
+      recoveryPickBackup:()=>Promise<{canceled:boolean;file?:string}>;
+      recoveryRun:(newPassword:string,backupPassword:string,backupPath:string)=>Promise<{ok:boolean;count:number;savedPath:string}>;
       activity:()=>void;
       onLocked:(callback:(info:{reason:string})=>void)=>()=>void;
       create:(p:string)=>Promise<any>; unlock:(p:string)=>Promise<any>; lock:()=>Promise<any>;

@@ -11,18 +11,21 @@ const { listEntries, findEntry, saveEntry, moveToTrash, listTrash, restoreFromTr
 const { MAX_IMPORT_ROWS, parseCsv, detectProfile, mapRows, planImport, importCsvEntries } = require("./csv-import.cjs");
 const { parseTotpInput, totpAt } = require("./totp.cjs");
 const { deriveMasterKey, verifierOf, changeMasterPassword } = require("./vault-password.cjs");
+const { classifyOpenError, reasonText, performRecovery } = require("./recovery.cjs");
+const { shell } = require("electron");
 
 // 测试隔离：设置了 SAFEVAULT_DATA_DIR 时，数据库与桌面偏好等全部随 userData 一起进临时目录。
 if (process.env.SAFEVAULT_DATA_DIR) app.setPath("userData", process.env.SAFEVAULT_DATA_DIR);
 let win, db, vaultKey = null;
+// 数据库打不开时非空：{ kind, reason, dbPath, dataDir }。此时 db 为 null，保险箱相关的通道一律拒绝。
+let recoveryState = null;
 let uiSettings = null; // whenReady 后载入（依赖 userData 路径）
 let tray = null, isQuitting = false;
 const SHORTCUT = "CtrlOrCommand+Alt+L";
 const CLIPBOARD_CLEAR_MS = 30 * 1000;
 let lastActivityAt = Date.now(), idleTimer = null, clipboardTimer = null, lastCopiedText = null;
-// 隔离数据目录：自动化/实机验证可用 SAFEVAULT_DATA_DIR 指向临时目录，避免触碰真实密码库。
+// 数据库就在 userData 里（测试时整个 userData 已被 SAFEVAULT_DATA_DIR 重定向，见文件顶部）。
 const DB_PATH = () => path.join(app.getPath("userData"), "safevault.sqlite");
-if (process.env.SAFEVAULT_DATA_DIR) app.setPath("userData", process.env.SAFEVAULT_DATA_DIR);
 const b64 = b => Buffer.from(b).toString("base64");
 const from64 = s => Buffer.from(s, "base64");
 
@@ -32,7 +35,12 @@ function initDb() {
 }
 function encryptObject(id, obj) { return encryptWithKey(id, obj, vaultKey); }
 function decryptObject(id, row) { return decryptWithKey(id, row, vaultKey); }
-function requireUnlocked() { if (!vaultKey) throw new Error("保险箱已锁定，请先解锁。"); }
+// 需要保险库的通道统一经过这里。数据库打不开时（需要恢复）db 为 null：此时一律拒绝，
+// 并说清楚原因，而不是让调用方在 db.prepare 上崩掉。
+function requireUnlocked() {
+  if (!db) throw new Error("数据库无法打开，需要先从备份恢复。");
+  if (!vaultKey) throw new Error("保险箱已锁定，请先解锁。");
+}
 async function createVault(masterPassword) {
   if (db.prepare("SELECT value FROM meta WHERE key='salt'").get()) throw new Error("保险箱已存在。");
   if (typeof masterPassword !== "string" || masterPassword.length < 12) throw new Error("主密码至少需要 12 个字符。");
@@ -93,7 +101,8 @@ function createTray() {
   tray.on("click", () => { if (win && !win.isDestroyed()) { win.show(); win.focus(); } else createWindow(); });
 }
 function updateTrayTooltip() {
-  if (tray) tray.setToolTip(vaultKey ? "SafeVault — 已解锁" : "SafeVault — 已锁定");
+  if (!tray) return;
+  tray.setToolTip(recoveryState ? "SafeVault — 数据库需要恢复" : vaultKey ? "SafeVault — 已解锁" : "SafeVault — 已锁定");
 }
 function applyGlobalShortcut() {
   globalShortcut.unregister(SHORTCUT);
@@ -253,17 +262,51 @@ function createWindow() {
 }
 app.whenReady().then(() => {
   uiSettings = loadUiSettings(path.join(app.getPath("userData"), "ui-settings.json"));
+  // 数据库打不开时不再退出。旧的做法是弹一个原生错误框后 app.exit(1)：主窗口从未创建，
+  // 用户进不了解锁界面，而错误框写着「请解锁后使用加密备份恢复」——这句话做不到。
+  // 现在照常打开主窗口，界面处于「需要恢复」状态，由用户明确选择是否从备份恢复。
+  // 坏文件在这里一个字节都不动（db-safety 打开失败时不覆盖、不修复）。
   try {
     initDb();
   } catch (error) {
-    dialog.showErrorBox("SafeVault 数据库异常",
-      `${error.message}\n\n为避免覆盖原有数据，SafeVault 不会自动重建或修复数据库。` +
-      `请检查数据库文件，或解锁后使用加密备份恢复。\n数据库通常位于 %APPDATA%\\safevault-desktop\\safevault.sqlite`);
-    app.exit(1);
-    return;
+    if (error && error.code === "ERR_DLOPEN_FAILED") throw error; // 原生模块加载失败是环境问题，不是数据损坏
+    const { kind, detail } = classifyOpenError(error);
+    recoveryState = { kind, detail, reason: reasonText(kind), dbPath: DB_PATH(), dataDir: app.getPath("userData") };
+    updateTrayTooltip();
   }
   ipcMain.on("activity:ping", () => recordActivity());
-  ipcMain.handle("vault:status", () => ({ exists:!!db.prepare("SELECT value FROM meta WHERE key='salt'").get(), unlocked:!!vaultKey }));
+  ipcMain.handle("vault:status", () => recoveryState
+    ? { needsRecovery: true, reason: recoveryState.reason, kind: recoveryState.kind, dataDir: recoveryState.dataDir, exists: false, unlocked: false }
+    : { needsRecovery: false, exists:!!db.prepare("SELECT value FROM meta WHERE key='salt'").get(), unlocked:!!vaultKey });
+  // 「需要恢复」状态下的三个通道。原则：先验证，后动文件（见 recovery.cjs）。
+  ipcMain.handle("recovery:open-folder", () => {
+    if (!recoveryState) throw new Error("数据库正常，不需要恢复。");
+    shell.openPath(recoveryState.dataDir);
+    return { ok: true };
+  });
+  ipcMain.handle("recovery:pick-backup", async () => {
+    if (!recoveryState) throw new Error("数据库正常，不需要恢复。");
+    const r = await pickOpenPath();
+    return r.canceled || !r.filePaths?.[0] ? { canceled: true } : { canceled: false, file: r.filePaths[0] };
+  });
+  ipcMain.handle("recovery:run", async (_, newPassword, backupPassword, backupPath) => {
+    if (!recoveryState) throw new Error("数据库正常，不需要恢复。");
+    // 校验器加载失败时这里会抛错，恢复做不了，但此时还没有动任何文件。
+    // 宁可恢复不了，也不在无法校验主密码强度的情况下放行一个弱密码。
+    const isWeak = await loadWeakChecker();
+    if (!recoveryState) throw new Error("状态已变化，请重试。");
+    const state = recoveryState;
+    // 恢复期间保险箱密钥不可能存在（数据库都还没有），不需要 guard。
+    const r = await performRecovery({ dbPath: state.dbPath, newMasterPassword: newPassword, backupPassword, backupPath, isWeak });
+    db = r.db;
+    vaultKey = r.key;
+    recoveryState = null;
+    // 与创建、解锁一致：刷新「上次活动时间」。不刷新的话，空闲监视会发现「已解锁且距上次活动已超过阈值」
+    // （用户读说明、找备份、输密码很容易超过），恢复成功的下一秒就把刚恢复的保险箱锁上。
+    recordActivity();
+    updateTrayTooltip();
+    return { ok: true, count: r.count, savedPath: r.savedPath };
+  });
   ipcMain.handle("vault:create", (_,p) => createVault(p));
   ipcMain.handle("vault:unlock", (_,p) => unlockVault(p));
   ipcMain.handle("vault:lock", () => lockVault("manual"));
