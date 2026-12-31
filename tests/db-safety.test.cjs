@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { tmpdir } = require('./tmpdir.cjs');
 const Database = require('better-sqlite3');
 const {
   openDatabase, atomicReplaceEntries, checkIntegrity, checkSchema
@@ -11,7 +11,7 @@ const {
 const iso = '2026-12-13T10:00:00.000Z';
 
 function tmpDbPath() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sv-dbsafety-'));
+  const dir = tmpdir('sv-dbsafety-');
   return path.join(dir, 'safevault.sqlite');
 }
 

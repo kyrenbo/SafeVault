@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
+const { tmpdir } = require('./tmpdir.cjs');
 const crypto = require('node:crypto');
 const { openDatabase } = require('../electron/db-safety.cjs');
 const { listEntries } = require('../electron/entries.cjs');
@@ -14,10 +14,15 @@ const { parseCsv, detectProfile, mapRows, planImport, importCsvEntries } = requi
 const PW = 'ImportTest!2026';
 
 function setup() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sv-csv-'));
+  const dir = tmpdir('sv-csv-');
   const db = openDatabase(path.join(dir, 'test.sqlite'));
   const key = crypto.randomBytes(32);
   return { db, key, dir };
+}
+// 每个测试用完必须关掉数据库：Windows 上句柄不关，文件被占用，临时目录删不掉（见 tmpdir.cjs）。
+function teardown(ctx) {
+  ctx.key.fill(0);
+  ctx.db.close();
 }
 
 function importText(ctx, csvText) {
@@ -31,6 +36,7 @@ function importText(ctx, csvText) {
 
 test('导入：分类补建、记录可解密读回、favorite 与 totp 随记录往返', () => {
   const ctx = setup();
+  try {
   const csv = [
     'folder,favorite,type,name,notes,login_uri,login_username,login_password,login_totp',
     '加密档案馆,true,login,GitHub,主力,https://github.com,kyrenbo,pw1,otpauth://totp/x?secret=JBSWY3DPEHPK3PXP',
@@ -49,10 +55,12 @@ test('导入：分类补建、记录可解密读回、favorite 与 totp 随记�
   assert.equal(github.favorite, true);
   assert.ok(github.totp && github.totp.secret, 'totp 应随记录加密往返');
   assert.equal(entries.find(e => e.title === '微博').category, '其他');
+  } finally { teardown(ctx); }
 });
 
 test('二次导入同一文件：全部按重复跳过，库不再增长，分类不重复建', () => {
   const ctx = setup();
+  try {
   const csv = 'name,url,username,password\nGitHub,https://github.com,kyrenbo,pw1\n微博,https://weibo.com,ren,pw2';
   const first = importText(ctx, csv);
   assert.equal(first.imported, 2);
@@ -61,10 +69,12 @@ test('二次导入同一文件：全部按重复跳过，库不再增长，分�
   assert.equal(second.imported, 0);
   assert.equal(second.duplicateCount, 2);
   assert.equal(listEntries(ctx.db, ctx.key).length, countAfter);
+  } finally { teardown(ctx); }
 });
 
 test('导入永远是追加：与现有记录同名的不同密码会新增一条，绝不改写原记录', () => {
   const ctx = setup();
+  try {
   importText(ctx, 'name,url,username,password\nGitHub,https://github.com,kyrenbo,old-pw');
   const before = listEntries(ctx.db, ctx.key).find(e => e.title === 'GitHub');
   const stats = importText(ctx, 'name,url,username,password\nGitHub,https://github.com,kyrenbo,new-pw');
@@ -73,11 +83,14 @@ test('导入永远是追加：与现有记录同名的不同密码会新增一�
   assert.equal(entries.length, 2);
   assert.ok(entries.some(e => e.password === 'old-pw') && entries.some(e => e.password === 'new-pw'));
   assert.equal(before.password, 'old-pw');
+  } finally { teardown(ctx); }
 });
 
 test('空 CSV（只有表头）导入零写入', () => {
   const ctx = setup();
+  try {
   const stats = importText(ctx, 'name,url,username,password\n');
   assert.equal(stats.imported, 0);
   assert.equal(listEntries(ctx.db, ctx.key).length, 0);
+  } finally { teardown(ctx); }
 });

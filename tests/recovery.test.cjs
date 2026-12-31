@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
+const { tmpdir } = require('./tmpdir.cjs');
 const crypto = require('node:crypto');
 const { openDatabase } = require('../electron/db-safety.cjs');
 const { writeBackupFile } = require('../electron/backup.cjs');
@@ -16,7 +16,7 @@ const BACKUP_PW = 'BackupPass!2026';
 const NOW = Date.parse('2027-01-01T12:00:00.000Z');
 
 function tmp() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'sv-recovery-'));
+  return tmpdir('sv-recovery-');
 }
 
 // 造一个正常的保险库并导出备份：两条记录，一条在自定义分类里。

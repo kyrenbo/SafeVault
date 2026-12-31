@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { tmpdir } = require('./tmpdir.cjs');
 const crypto = require('node:crypto');
 const { parseTotpInput, normalizeTotpConfig, totpAt, isCanonicalTotpConfig } = require('../electron/totp.cjs');
 const { openDatabase } = require('../electron/db-safety.cjs');
@@ -140,14 +140,20 @@ test('otpauth links follow the Google Authenticator key URI format', () => {
 });
 
 function setup() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sv-totp-'));
+  const dir = tmpdir('sv-totp-');
   const file = path.join(dir, 'vault.sqlite');
   return { dir, file, db: openDatabase(file), key: crypto.randomBytes(32) };
+}
+// 每个测试用完必须关掉数据库：Windows 上句柄不关，文件被占用，临时目录删不掉（见 tmpdir.cjs）。
+function teardown(ctx) {
+  ctx.key.fill(0);
+  ctx.db.close();
 }
 const input = overrides => ({ title: 'Example', username: 'user', password: 'secret-pw', url: '', category: '网站', notes: '', favorite: false, ...overrides });
 
 test('a saved entry carries a canonical totp setting; an invalid one is rejected without touching the stored record', () => {
   const ctx = setup();
+  try {
   const { id } = saveEntry(ctx.db, ctx.key, input({ totp: { secret: 'jbsw y3dp ehpk 3pxp', issuer: 'Example', accountName: 'alice' } }));
   const totpOf = () => listEntries(ctx.db, ctx.key).find(e => e.id === id).totp;
   assert.deepEqual(totpOf(), { secret: GOOGLE_SECRET, ...DEFAULTS }, '入库的是规范写法，发行方和账户名不进设置');
@@ -158,19 +164,23 @@ test('a saved entry carries a canonical totp setting; an invalid one is rejected
   const before = ctx.db.prepare('SELECT nonce,ciphertext,tag FROM entries WHERE id=?').get(id);
   assert.throws(() => saveEntry(ctx.db, ctx.key, input({ totp: { secret: 'not-a-key!' }, id })), /Base32/);
   assert.deepEqual(ctx.db.prepare('SELECT nonce,ciphertext,tag FROM entries WHERE id=?').get(id), before, '校验失败时库里的记录原样不动');
+  } finally { teardown(ctx); }
 });
 
 test('the totp secret is not stored in plaintext', () => {
   const ctx = setup();
+  try {
   saveEntry(ctx.db, ctx.key, input({ totp: { secret: GOOGLE_SECRET } }));
   ctx.db.pragma('wal_checkpoint(TRUNCATE)');
   for (const name of fs.readdirSync(ctx.dir)) {
     assert.ok(!fs.readFileSync(path.join(ctx.dir, name)).includes(Buffer.from(GOOGLE_SECRET)), `${name} 不含验证码密钥明文`);
   }
+  } finally { teardown(ctx); }
 });
 
 test('backups carry the totp setting and reject malformed ones', async () => {
   const ctx = setup();
+  try {
   const password = 'BackupPass!2026';
   const file = path.join(ctx.dir, 'test.svbackup');
   const custom = { secret: GOOGLE_SECRET, algorithm: 'SHA256', digits: 8, period: 60 };
@@ -193,4 +203,5 @@ test('backups carry the totp setting and reject malformed ones', async () => {
   for (const bad of malformed) {
     assert.throws(() => validateBackupPayload(payload([{ ...base, totp: bad }])), /备份记录的验证码设置无效/, JSON.stringify(bad));
   }
+  } finally { teardown(ctx); }
 });

@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
+const { tmpdir } = require('./tmpdir.cjs');
 const crypto = require('node:crypto');
 const { openDatabase } = require('../electron/db-safety.cjs');
 const { encryptObject, decryptObject } = require('../electron/vault-crypto.cjs');
@@ -10,7 +10,7 @@ const { icons, colors } = require('../electron/category-style.json');
 const { DEFAULT_CATEGORIES, listCategories, createCategory, renameCategory, deleteCategory, setCategoryStyle, reorderCategories } = require('../electron/categories.cjs');
 
 function setup() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sv-cat-'));
+  const dir = tmpdir('sv-cat-');
   const db = openDatabase(path.join(dir, 'test.sqlite'));
   const key = crypto.randomBytes(32);
   return { db, key, dir };

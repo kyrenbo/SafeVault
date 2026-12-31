@@ -2,13 +2,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
+const { tmpdir } = require('./tmpdir.cjs');
 const Database = require('better-sqlite3');
 const { runMigrations, currentVersion } = require('../electron/migrations.cjs');
 const { openDatabase, POST_MIGRATION_SCHEMA } = require('../electron/db-safety.cjs');
 
 function tmpDbPath() {
-  return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sv-mig-')), 'test.sqlite');
+  return path.join(tmpdir('sv-mig-'), 'test.sqlite');
 }
 
 // 模拟 1.0.x 历史库：有 meta/entries 与数据，无 vault_meta，user_version 为 0。
