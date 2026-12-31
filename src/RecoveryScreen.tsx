@@ -76,7 +76,7 @@ export default function RecoveryScreen({ status, onRecovered, toast }: Props) {
           <p className="recovery-lead">{status.reason}</p>
 
           <div className="recovery-facts">
-            <p><strong>你的文件没有被改动。</strong>SafeVault 不会覆盖、修复或删除它。</p>
+            <p><strong>你的数据还在原来的文件里。</strong>SafeVault 不会覆盖、修复或删除它。</p>
             <p><strong>如果之前导出过加密备份，记录可以找回来。</strong>备份文件是独立加密的，恢复它不需要原数据库能打开。</p>
             <p><strong>没有备份的话，这个窗口帮不上忙。</strong>请不要删除或改名数据目录里的任何文件。</p>
           </div>

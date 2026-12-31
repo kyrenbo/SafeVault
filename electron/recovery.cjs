@@ -25,7 +25,8 @@ function classifyOpenError(error) {
 
 const REASON_TEXT = {
   empty: "数据库文件是空的（0 字节）。",
-  unreadable: "数据库文件无法读取，可能不是有效的 SQLite 文件，或者已经损坏。",
+  // SQLite 对内容损坏的库在打开阶段就报「malformed」，走不到完整性检查那一步，也归在这一类。
+  unreadable: "数据库文件无法读取：它可能已损坏，或者不是 SafeVault 的数据库文件。",
   schema: "数据库文件的结构与 SafeVault 要求的不一致。",
   integrity: "数据库的完整性检查没有通过。",
 };

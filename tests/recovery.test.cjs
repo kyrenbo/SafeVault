@@ -182,14 +182,63 @@ test('performRecovery：备份里没有记录时拒绝，不动文件', async ()
   assert.deepEqual(fs.readFileSync(dbPath), before);
 });
 
-test('打开各类损坏文件时的归类（走 db-safety 的真实路径）', () => {
-  const kinds = [];
-  for (const content of [Buffer.alloc(0), Buffer.from('not a database at all 0123456789 0123456789 0123456789')]) {
+// 四类损坏各造一个真实的文件，走 db-safety 的真实打开路径，核对归类、原因文案，
+// 以及打开失败时文件有没有被动过（恢复页对用户说「你的数据还在原来的文件里」）。
+const Sqlite = require('better-sqlite3'); // 导出的就是构造函数本身
+
+function openAndClassify(dir, name, plant) {
+  const p = path.join(dir, name);
+  plant(p);
+  const before = fs.readFileSync(p);
+  let outcome;
+  try { openDatabase(p).close(); outcome = { opened: true }; }
+  catch (e) { outcome = { opened: false, kind: classifyOpenError(e).kind, reason: reasonText(classifyOpenError(e).kind), raw: e.message }; }
+  return { ...outcome, untouched: before.equals(fs.readFileSync(p)) };
+}
+
+test('空文件：归为「文件为空」，文件不变', () => {
+  const r = openAndClassify(tmp(), 'db.sqlite', p => fs.writeFileSync(p, Buffer.alloc(0)));
+  assert.equal(r.kind, 'empty');
+  assert.match(r.reason, /空的/);
+  assert.equal(r.untouched, true);
+});
+
+test('不是数据库：归为「无法读取」，原因写明可能已损坏，文件不变', () => {
+  const r = openAndClassify(tmp(), 'db.sqlite', p => fs.writeFileSync(p, Buffer.from('this is not a sqlite file at all, just garbage bytes 0123456789')));
+  assert.equal(r.kind, 'unreadable');
+  assert.match(r.reason, /已损坏/);
+  assert.equal(r.untouched, true);
+});
+
+test('内容损坏（页内容被改坏）：SQLite 在打开阶段报 malformed，归为「无法读取」，文件不变', () => {
+  const r = openAndClassify(tmp(), 'db.sqlite', p => {
+    openDatabase(p).close(); // 先建一个结构正确的库
+    const buf = fs.readFileSync(p);
+    for (let off = 100; off < Math.min(buf.length, 4000); off += 97) buf[off] ^= 0xff; // 改坏页内容，但保留文件头
+    fs.writeFileSync(p, buf);
+  });
+  assert.equal(r.opened, false);
+  assert.equal(r.kind, 'unreadable');
+  assert.match(r.raw, /malformed/);
+  assert.equal(r.untouched, true);
+});
+
+test('结构不符（缺表、缺字段）：归为「结构不符」，数据仍可读', () => {
+  for (const [name, ddl] of [
+    ['no-tables.sqlite', 'CREATE TABLE something_else(x INTEGER)'],
+    ['missing-column.sqlite', 'CREATE TABLE meta(key TEXT PRIMARY KEY NOT NULL)'],
+  ]) {
     const dir = tmp();
-    const p = plantCorrupt(dir, content);
-    try { openDatabase(p); } catch (e) { kinds.push(classifyOpenError(e).kind); }
+    const r = openAndClassify(dir, name, p => { const d = new Sqlite(p); d.exec(ddl); d.close(); });
+    assert.equal(r.kind, 'schema', name);
+    assert.match(r.raw, /结构不符合 SafeVault 要求/, name);
+    // 这类库能被 SQLite 打开，SafeVault 会先把日志模式设为 WAL，改写文件头的几个字节；表和数据不动。
+    // 所以恢复页不说「文件没有被改动」，而说「你的数据还在原来的文件里」。
+    if (name === 'no-tables.sqlite') {
+      const d = new Sqlite(path.join(dir, name));
+      try { assert.deepEqual(d.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(x => x.name), ['something_else']); } finally { d.close(); }
+    }
   }
-  assert.deepEqual(kinds, ['empty', 'unreadable']);
 });
 
 test('改名之后新库写入失败时：副本仍在，错误带 savedPath，新库回滚为空', async () => {
