@@ -5,6 +5,7 @@ import categoryStyle from "../electron/category-style.json";
 import commonPasswordText from "./data/common-passwords.txt?raw";
 import {TotpField} from "./TotpField";
 import {TrashPage} from "./TrashPage";
+import RecoveryScreen from "./RecoveryScreen";
 // 常见密码字典随应用打包，检查全程在本机完成。
 const COMMON_PASSWORDS=parsePasswordList(commonPasswordText);
 const RULE_SHORT:Record<string,string>={common:"常见密码，很容易被猜中",short:"长度不足 12 位","similar-username":"和用户名太像","low-entropy":"字符组成太单一"};
@@ -18,7 +19,7 @@ const ORPHAN_STYLE:Pick<Category,"icon"|"color">={icon:"tag",color:"grey"};
 // 把分类颜色写到元素的 --cat / --cat-soft 上，具体外观由样式表决定。
 const catVars=(color:CategoryColor)=>({"--cat":`var(--cat-${color}-strong)`,"--cat-soft":`var(--cat-${color}-soft)`} as React.CSSProperties);
 function App(){
- const [status,setStatus]=useState<{exists:boolean;unlocked:boolean}|null>(null);
+ const [status,setStatus]=useState<{exists:boolean;unlocked:boolean;needsRecovery?:boolean;reason?:string;kind?:string;dataDir?:string}|null>(null);
  const [entries,setEntries]=useState<Entry[]>([]);
  const [master,setMaster]=useState(""); const [confirm,setConfirm]=useState("");
  const [error,setError]=useState(""); const [busy,setBusy]=useState(false);
@@ -159,6 +160,8 @@ function App(){
  // 提示条只定义这一处：锁定页和主界面都要显示它（例如自动锁定的原因）。
  const toastNode=toast&&<div className="toast"><Check size={17}/>{toast}</div>;
  if(!status)return <div className="loading">正在启动 SafeVault…</div>;
+ // 数据库打不开（需要恢复）：不进解锁页，进恢复页。此时保险箱不存在，解锁也无从谈起。
+ if(status.needsRecovery)return <><RecoveryScreen status={{needsRecovery:true,reason:status.reason||"",kind:status.kind||"",dataDir:status.dataDir||""}} onRecovered={refresh} toast={notify}/></>;
  if(!status.unlocked)return <><main className="auth-wrap"><div className="auth-card"><div className="brand-mark"><ShieldCheck size={30}/></div><div className="eyebrow">PRIVATE PASSWORD VAULT</div><h1>{status.exists?"欢迎回来":"创建你的安全保险箱"}</h1><p className="muted">{status.exists?"输入主密码以解锁本地密码库。":"设置一个强主密码。它是解密保险箱的唯一凭据。"}</p><form onSubmit={submitAuth} className="auth-form"><label>主密码<input autoFocus type="password" value={master} onChange={e=>setMaster(e.target.value)} placeholder="至少 12 个字符" minLength={12} required/></label>{!status.exists&&<label>确认主密码<input type="password" value={confirm} onChange={e=>setConfirm(e.target.value)} placeholder="再次输入主密码" required/></label>}{error&&<div className="error">{error}</div>}<button className="primary wide" disabled={busy}>{busy?"处理中…":status.exists?"解锁保险箱":"创建保险箱"}</button></form><div className="auth-foot"><LockKeyhole size={14}/> 本地加密 · 不上传服务器</div></div></main>{toastNode}</>;
  return <div className="app-shell">
   <aside className="sidebar"><div className="brand"><div className="brand-mark small"><ShieldCheck size={22}/></div><div><b>SafeVault</b><small>私人密码保险箱</small></div></div>

@@ -224,3 +224,16 @@ button.stat-card:hover{border-color:var(--c-border-accent)}
 .trash-actions{display:flex;gap:8px;flex:none}
 .trash-empty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:48px 20px;background:var(--c-surface);border:1px dashed var(--c-border);border-radius:12px;color:var(--c-text-muted);text-align:center}
 .trash-empty b{font-size:var(--font-lg);color:var(--c-text-2)}
+/* 数据库损坏后的恢复页（1.7.0）。只用已有的颜色变量，明暗两套主题自动适配。 */
+.recovery-card{max-width:560px}
+.recovery-mark{background:var(--c-danger-soft);color:var(--c-danger-text)}
+.recovery-lead{font-size:var(--font-sm);color:var(--c-text-2);margin:0 0 14px;line-height:1.6}
+.recovery-facts{display:flex;flex-direction:column;gap:10px;text-align:left;background:var(--c-surface-2);border:1px solid var(--c-border);border-radius:10px;padding:14px 16px;margin-bottom:16px}
+.recovery-facts p{margin:0;font-size:var(--font-sm);color:var(--c-text-2);line-height:1.55}
+.recovery-facts strong{color:var(--c-text);font-weight:600}
+.recovery-path{display:flex;flex-direction:column;align-items:flex-start;gap:8px;text-align:left;margin-bottom:18px}
+.recovery-path>span{font-size:var(--font-xs);letter-spacing:1px;color:var(--c-text-muted)}
+.recovery-path code{display:block;width:100%;overflow-wrap:anywhere;font-size:var(--font-xs);background:var(--c-surface-2);border:1px solid var(--c-border);border-radius:8px;padding:8px 10px;color:var(--c-text-2)}
+.recovery-path .secondary{display:inline-flex;align-items:center;gap:7px}
+.recovery-pick{display:flex;align-items:center;gap:10px;min-width:0;max-width:100%}
+.recovery-filename{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;font-size:var(--font-sm);color:var(--c-text-2)}
